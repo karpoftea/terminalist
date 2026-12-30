@@ -65,14 +65,4 @@ impl ProjectRepository {
         use sea_orm::ActiveModelTrait;
         Ok(project.update(conn).await?)
     }
-
-    /// Delete a project from the database.
-    pub async fn delete<C>(conn: &C, project: project::Model) -> Result<()>
-    where
-        C: ConnectionTrait,
-    {
-        use sea_orm::ModelTrait;
-        project.delete(conn).await?;
-        Ok(())
-    }
 }

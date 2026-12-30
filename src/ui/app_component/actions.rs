@@ -258,6 +258,11 @@ impl AppComponent {
                 self.spawn(Operation::DeleteProject(project));
                 Action::None
             }
+            Action::RestoreProject(project) => {
+                info!("Project: Restoring {}", self.describe_project(project));
+                self.spawn(Operation::RestoreProject(project));
+                Action::None
+            }
             Action::DeleteLabel(label) => {
                 info!("Label: Deleting {}", self.describe_label(label));
                 self.spawn(Operation::DeleteLabel(label));

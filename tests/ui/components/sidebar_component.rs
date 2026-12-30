@@ -16,6 +16,7 @@ fn project_model(name: &str) -> project::Model {
         is_inbox_project: false,
         order_index: 0,
         parent_uuid: None,
+        is_deleted: false,
     }
 }
 
@@ -605,6 +606,58 @@ fn deleted_label_renders_the_cross_and_restores_on_d() {
     assert!(
         matches!(action, Action::RestoreLabel(uuid) if uuid == urgent.uuid),
         "expected 'd' on a deleted label to restore it, got {action:?}"
+    );
+}
+
+/// Same as `deleted_label_renders_the_cross_and_restores_on_d`, for projects: the `✗`
+/// replaces the project's `✉`/`★`/`#` icon, in the danger color, and the name is struck
+/// through. 'd' on it restores the project instead of asking for confirmation again.
+#[test]
+fn deleted_project_renders_the_cross_and_restores_on_d() {
+    let mut archive = project_model("Archive");
+    archive.is_deleted = true;
+
+    let mut sidebar = SidebarComponent::new();
+    sidebar.set_focused(true);
+    sidebar.update_data(vec![archive.clone()], Vec::new());
+    sidebar.update(Action::NavigateToSidebar(SidebarSelection::Project(archive.uuid)));
+
+    let backend = TestBackend::new(40, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let frame = terminal
+        .draw(|f| {
+            let area = f.area();
+            sidebar.render(f, area);
+        })
+        .unwrap();
+
+    // Rows: 3 views, Labels header (collapsed, no labels), Projects header
+    // (expanded), the project. A top-level project sits one indent level in,
+    // so its icon is in column 5 (border, 2-column indent, fold slot) and its
+    // name starts in column 7 — same columns as a label row.
+    let project_row = 6;
+    assert_eq!(
+        frame.buffer[(5, project_row)].symbol(),
+        "✗",
+        "the cross icon replaces the project icon"
+    );
+    assert_eq!(
+        frame.buffer[(5, project_row)].fg,
+        Color::Red,
+        "the cross is in the danger color"
+    );
+    assert_eq!(
+        frame.buffer[(7, project_row)].fg,
+        Color::Red,
+        "the name is in the danger color too"
+    );
+
+    // 'd' on an already-deleted project restores it rather than confirming a
+    // delete it has already gone through.
+    let action = sidebar.handle_key_events(plain(KeyCode::Char('d')));
+    assert!(
+        matches!(action, Action::RestoreProject(uuid) if uuid == archive.uuid),
+        "expected 'd' on a deleted project to restore it, got {action:?}"
     );
 }
 

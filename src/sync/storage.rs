@@ -189,6 +189,7 @@ impl SyncService {
                 is_inbox_project: ActiveValue::Set(backend_project.is_inbox),
                 order_index: ActiveValue::Set(backend_project.order_index),
                 parent_uuid: ActiveValue::Set(None),
+                is_deleted: ActiveValue::Set(false),
             };
 
             let mut insert = project::Entity::insert(local_project);
@@ -200,6 +201,7 @@ impl SyncService {
                         project::Column::IsInboxProject,
                         project::Column::OrderIndex,
                         project::Column::ParentUuid,
+                        project::Column::IsDeleted,
                     ])
                     .to_owned(),
             );
@@ -766,6 +768,44 @@ mod tests {
             assert!(
                 !labels[0].is_deleted,
                 "a label the remote still returns must come back live"
+            );
+        }
+
+        teardown(db_path, storage).await;
+    }
+
+    /// Same as `snapshot_clears_a_soft_deleted_labels_flag`, for projects: a project the
+    /// sidebar soft-deleted comes back live once a snapshot shows the remote still has it.
+    #[tokio::test]
+    async fn snapshot_clears_a_soft_deleted_projects_flag() {
+        let (db_path, storage, service) = test_service("project-undelete").await;
+        let backend_uuid = service.backend_uuid;
+
+        {
+            let storage = storage.lock().await;
+            service
+                .store_snapshot(&storage, &[project("p1", 1)], &[], &[], &[])
+                .await
+                .unwrap();
+
+            let cached = ProjectRepository::get_by_remote_id(&storage.conn, &backend_uuid, "p1")
+                .await
+                .unwrap()
+                .expect("project cached");
+            let mut active_model: project::ActiveModel = cached.into();
+            active_model.is_deleted = ActiveValue::Set(true);
+            ProjectRepository::update(&storage.conn, active_model).await.unwrap();
+
+            service
+                .store_snapshot(&storage, &[project("p1", 1)], &[], &[], &[])
+                .await
+                .unwrap();
+
+            let projects = ProjectRepository::get_all(&storage.conn).await.unwrap();
+            assert_eq!(projects.len(), 1);
+            assert!(
+                !projects[0].is_deleted,
+                "a project the remote still returns must come back live"
             );
         }
 

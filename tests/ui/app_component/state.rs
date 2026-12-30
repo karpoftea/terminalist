@@ -34,6 +34,7 @@ fn selection_is_live_only_while_its_project_exists() {
         is_inbox_project: false,
         order_index: 0,
         parent_uuid: None,
+        is_deleted: false,
     }];
     assert!(state.selection_is_live());
 }

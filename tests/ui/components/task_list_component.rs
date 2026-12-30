@@ -25,6 +25,7 @@ fn project_model(uuid: Uuid) -> project::Model {
         is_inbox_project: false,
         order_index: 0,
         parent_uuid: None,
+        is_deleted: false,
     }
 }
 

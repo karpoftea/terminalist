@@ -34,6 +34,7 @@ async fn startup_loads_cached_data_when_the_backend_is_unavailable() {
         is_inbox_project: Set(false),
         order_index: Set(1),
         parent_uuid: Set(None),
+        is_deleted: Set(false),
     })
     .exec(&storage.conn)
     .await

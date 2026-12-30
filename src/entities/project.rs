@@ -14,6 +14,7 @@ pub struct Model {
     pub is_inbox_project: bool,
     pub order_index: i32,
     pub parent_uuid: Option<Uuid>,
+    pub is_deleted: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

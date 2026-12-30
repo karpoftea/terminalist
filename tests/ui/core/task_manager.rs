@@ -15,7 +15,7 @@ async fn operations_are_never_mistaken_for_a_sync() {
     assert!(!manager.is_syncing(), "a fresh manager is not syncing");
 
     for label in ["sync", "resync my notes", "Background sync"] {
-        manager.spawn_task_operation(move || async move { Ok(format!("Create label: {label}")) }, None);
+        manager.spawn_task_operation(move || async move { Ok(format!("Create label: {label}")) });
     }
 
     assert!(

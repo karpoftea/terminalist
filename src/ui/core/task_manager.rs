@@ -65,9 +65,7 @@ impl TaskManager {
     }
 
     /// Spawn a background task operation (create, update, delete)
-    /// `on_success` is sent after the operation succeeds, for the caller to steer the UI
-    /// afterwards, such as leaving a project view whose project has just been deleted.
-    pub fn spawn_task_operation<F, Fut>(&mut self, operation: F, on_success: Option<Action>) -> TaskId
+    pub fn spawn_task_operation<F, Fut>(&mut self, operation: F) -> TaskId
     where
         F: FnOnce() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = anyhow::Result<String>> + Send + 'static,
@@ -82,10 +80,6 @@ impl TaskManager {
                 Ok(_message) => {
                     // Send refresh action to update UI with latest data from database
                     let _ = action_sender.send(Action::RefreshData);
-
-                    if let Some(action) = on_success {
-                        let _ = action_sender.send(action);
-                    }
                 }
                 Err(e) => {
                     let _ = action_sender.send(Action::ShowDialog(crate::ui::core::actions::DialogType::Error(

@@ -79,6 +79,7 @@ pub enum Action {
         name: String,
     },
     DeleteProject(Uuid),
+    RestoreProject(Uuid),
 
     // Label operations
     CreateLabel {

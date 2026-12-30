@@ -755,6 +755,13 @@ impl Component for SidebarComponent {
                 }
             },
             KeyCode::Char('d' | 'D') => match self.selected() {
+                Selected::Project(project) if project.is_deleted => {
+                    info!(
+                        "Sidebar key: 'd' - restoring project '{}' (ID: {})",
+                        project.name, project.uuid
+                    );
+                    Action::RestoreProject(project.uuid)
+                }
                 Selected::Project(project) => {
                     info!(
                         "Sidebar key: 'd' - deleting project '{}' (ID: {})",
@@ -889,6 +896,7 @@ mod tests {
             is_inbox_project: false,
             order_index: 0,
             parent_uuid: None,
+            is_deleted: false,
         }
     }
 

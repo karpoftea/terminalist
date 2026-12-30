@@ -18,6 +18,7 @@ fn project_model(uuid: Uuid, name: &str, is_inbox_project: bool) -> project::Mod
         is_inbox_project,
         order_index: 0,
         parent_uuid: None,
+        is_deleted: false,
     }
 }
 
@@ -206,6 +207,45 @@ fn rendered_lines(dialog: &mut DialogComponent) -> Vec<String> {
                 .to_string()
         })
         .collect()
+}
+
+/// A soft-deleted project is still cached, visibly marked in the sidebar, but gone on the
+/// backend: offering it as a destination for a new task or a new subproject would fail
+/// remotely, so both pickers must leave it out.
+#[test]
+fn deleted_projects_are_excluded_from_both_pickers() {
+    let mut inbox = project_model(Uuid::new_v4(), "Inbox", true);
+    inbox.is_deleted = false;
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let mut archived = project_model(Uuid::new_v4(), "Archived", false);
+    archived.is_deleted = true;
+
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(
+        vec![inbox.clone(), work.clone(), archived.clone()],
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let task_projects = dialog.get_task_projects();
+    assert!(
+        task_projects.iter().any(|p| p.uuid == work.uuid),
+        "a live project stays available for task creation"
+    );
+    assert!(
+        !task_projects.iter().any(|p| p.uuid == archived.uuid),
+        "a deleted project must not be offered for task creation"
+    );
+
+    let root_projects = dialog.get_root_projects();
+    assert!(
+        root_projects.iter().any(|p| p.uuid == work.uuid),
+        "a live root project stays available as a parent"
+    );
+    assert!(
+        !root_projects.iter().any(|p| p.uuid == archived.uuid),
+        "a deleted project must not be offered as a parent"
+    );
 }
 
 /// The copy key has to be legible to be usable, and the dialog box is narrower than the

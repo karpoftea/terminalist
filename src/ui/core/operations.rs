@@ -80,6 +80,7 @@ pub enum Operation {
         name: String,
     },
     DeleteProject(Uuid),
+    RestoreProject(Uuid),
     CreateLabel {
         name: String,
     },
@@ -117,6 +118,7 @@ impl Operation {
             },
             Operation::EditProject { project, .. } => format!("Edit project: {project}"),
             Operation::DeleteProject(project) => format!("Delete project: {project}"),
+            Operation::RestoreProject(project) => format!("Restore project: {project}"),
             Operation::CreateLabel { name } => format!("Create label: {name}"),
             Operation::EditLabel { label, .. } => format!("Edit label: {label}"),
             Operation::DeleteLabel(label) => format!("Delete label: {label}"),
@@ -203,6 +205,10 @@ impl Operation {
             Operation::DeleteProject(project) => match sync.delete_project(&project).await {
                 Ok(()) => done(SUCCESS_PROJECT_DELETED, project),
                 Err(e) => failed(ERROR_PROJECT_DELETE_FAILED, e),
+            },
+            Operation::RestoreProject(project) => match sync.restore_project(&project).await {
+                Ok(()) => done(SUCCESS_PROJECT_RESTORED, project),
+                Err(e) => failed(ERROR_PROJECT_RESTORE_FAILED, e),
             },
             Operation::CreateLabel { name } => match sync.create_label(&name).await {
                 Ok(()) => done(SUCCESS_LABEL_CREATED, name),

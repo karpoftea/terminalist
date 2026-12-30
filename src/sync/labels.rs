@@ -298,6 +298,7 @@ mod tests {
             is_inbox_project: ActiveValue::Set(false),
             order_index: ActiveValue::Set(0),
             parent_uuid: ActiveValue::Set(None),
+            is_deleted: ActiveValue::Set(false),
         })
         .exec(&storage.conn)
         .await

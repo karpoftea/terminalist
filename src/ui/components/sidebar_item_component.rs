@@ -122,19 +122,33 @@ impl SidebarItem for SidebarItemType {
                 } else {
                     " ".repeat(FOLD_SLOT_WIDTH)
                 };
-                let icon = if project.is_inbox_project {
-                    INBOX
-                } else if project.is_favorite {
-                    PROJECT_FAVORITE
+
+                // A deleted project wins over the selection highlight, exactly
+                // like a deleted label: the `✗` replaces the `✉`/`★`/`#` icon
+                // and the name is struck through in the danger color.
+                let (icon, icon_style, name_style) = if project.is_deleted {
+                    let danger_style = Style::default().fg(theme.danger);
+                    (
+                        TASK_DELETED,
+                        danger_style,
+                        danger_style.add_modifier(Modifier::CROSSED_OUT),
+                    )
                 } else {
-                    PROJECT_REGULAR
+                    let icon = if project.is_inbox_project {
+                        INBOX
+                    } else if project.is_favorite {
+                        PROJECT_FAVORITE
+                    } else {
+                        PROJECT_REGULAR
+                    };
+                    (icon, style, style)
                 };
 
                 ListItem::new(Line::from(vec![
                     Span::raw(indent),
                     Span::styled(fold, style),
-                    Span::styled(format!("{icon} "), style),
-                    Span::styled(project.name.clone(), style),
+                    Span::styled(format!("{icon} "), icon_style),
+                    Span::styled(project.name.clone(), name_style),
                 ]))
             }
 

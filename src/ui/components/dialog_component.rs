@@ -112,14 +112,23 @@ impl DialogComponent {
         self.sync_service = Some(sync_service);
     }
 
-    /// Get root projects (projects without a parent) for parent selection
+    /// Get root projects (projects without a parent) for parent selection. A deleted
+    /// project is excluded: the backend has already dropped it, so parenting a new
+    /// project under it, or moving a task into it, would fail remotely.
     pub fn get_root_projects(&self) -> Vec<&project::Model> {
-        self.projects.iter().filter(|project| project.parent_uuid.is_none()).collect()
+        self.projects
+            .iter()
+            .filter(|project| project.parent_uuid.is_none() && !project.is_deleted)
+            .collect()
     }
 
-    /// Get all non-inbox projects for task creation (excludes inbox project)
+    /// Get all non-inbox projects for task creation (excludes inbox project). Same
+    /// exclusion as `get_root_projects`: a deleted project is gone on the backend.
     pub fn get_task_projects(&self) -> Vec<&project::Model> {
-        self.projects.iter().filter(|project| !project.is_inbox_project).collect()
+        self.projects
+            .iter()
+            .filter(|project| !project.is_inbox_project && !project.is_deleted)
+            .collect()
     }
 
     /// Trigger a database search based on current input
