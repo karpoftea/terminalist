@@ -22,6 +22,12 @@ fn project_model(uuid: Uuid, name: &str, is_inbox_project: bool) -> project::Mod
     }
 }
 
+fn nested_project_model(uuid: Uuid, name: &str, parent_uuid: Uuid) -> project::Model {
+    let mut project = project_model(uuid, name, false);
+    project.parent_uuid = Some(parent_uuid);
+    project
+}
+
 fn press(dialog: &mut DialogComponent, code: KeyCode) -> Action {
     dialog.handle_key_events(KeyEvent::new(code, KeyModifiers::NONE))
 }
@@ -237,13 +243,13 @@ fn deleted_projects_are_excluded_from_both_pickers() {
         "a deleted project must not be offered for task creation"
     );
 
-    let root_projects = dialog.get_root_projects();
+    let parent_candidates = dialog.get_parent_candidates();
     assert!(
-        root_projects.iter().any(|p| p.uuid == work.uuid),
-        "a live root project stays available as a parent"
+        parent_candidates.iter().any(|p| p.uuid == work.uuid),
+        "a live project stays available as a parent"
     );
     assert!(
-        !root_projects.iter().any(|p| p.uuid == archived.uuid),
+        !parent_candidates.iter().any(|p| p.uuid == archived.uuid),
         "a deleted project must not be offered as a parent"
     );
 }
@@ -269,5 +275,48 @@ fn test_info_and_error_dialogs_show_the_whole_copy_hint() {
                 "{dialog_type:?} hint keeps {part:?} instead of truncating it, got {hint:?}"
             );
         }
+    }
+}
+
+/// Regression test: creating a project under a project that itself has a parent used to be
+/// impossible because the parent selector only offered root projects. Nesting depth is
+/// unlimited, so a project with a parent must still be selectable as a parent itself.
+#[test]
+fn test_project_creation_parent_selector_offers_nested_projects() {
+    let root = project_model(Uuid::new_v4(), "Test", false);
+    let child = nested_project_model(Uuid::new_v4(), "Test Sub 1", root.uuid);
+    let projects = vec![root.clone(), child.clone()];
+
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(projects, Vec::new(), Vec::new());
+
+    let candidates = dialog.get_parent_candidates();
+    assert!(
+        candidates.iter().any(|p| p.uuid == child.uuid),
+        "a project with a parent must still be offered as a parent candidate"
+    );
+}
+
+/// Tab must cycle through every project as a parent candidate, including ones that
+/// themselves have a parent, and selecting one on Enter must create with that parent.
+#[test]
+fn test_project_creation_tab_cycles_through_nested_parent_candidates() {
+    let root = project_model(Uuid::new_v4(), "Test", false);
+    let child = nested_project_model(Uuid::new_v4(), "Test Sub 1", root.uuid);
+    let projects = vec![root.clone(), child.clone()];
+
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(projects, Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+
+    for code in [KeyCode::Char('n'), KeyCode::Char('e'), KeyCode::Char('w')] {
+        press(&mut dialog, code);
+    }
+
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Tab);
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateProject { parent_uuid, .. } => assert_eq!(parent_uuid, Some(child.uuid)),
+        other => panic!("expected CreateProject, got {other:?}"),
     }
 }

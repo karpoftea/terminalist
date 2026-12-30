@@ -209,21 +209,18 @@ impl SidebarComponent {
                 sorted_projects.iter().filter(|project| !project.is_inbox_project).collect();
 
             for project in group_projects.iter() {
-                // Check if this project is a child of a collapsed parent
-                if let Some(parent_uuid) = project.parent_uuid {
-                    let parent_key = parent_uuid.to_string();
-                    if let Some(&is_expanded) = self.folder_states.get(&parent_key) {
-                        if !is_expanded {
-                            // Skip this child project if parent is collapsed
-                            continue;
-                        }
-                    }
+                // Hide this row if any ancestor (not just the immediate parent) is collapsed,
+                // otherwise a grandchild dangles visible when only its grandparent folds.
+                if self.has_collapsed_ancestor(project) {
+                    continue;
                 }
 
-                // Depth counts the Projects group as the top of the hierarchy:
-                // a top-level project sits one level under the header, a
-                // subproject one more.
-                let depth = 1 + usize::from(project.parent_uuid.is_some());
+                // Depth counts the Projects group as the top of the hierarchy: a
+                // top-level project sits one level under the header, its immediate
+                // child two, a grandchild three, and so on. Nesting depth is
+                // unlimited, so this walks the whole ancestor chain rather than
+                // assuming at most one level.
+                let depth = 1 + self.project_depth(project);
                 let has_children = has_children_map.get(&project.uuid).copied().unwrap_or(false);
                 let is_expanded = self.folder_states.get(&project.uuid.to_string()).copied().unwrap_or(true); // Default to expanded
 
@@ -342,15 +339,19 @@ impl SidebarComponent {
                 return root_cmp;
             }
 
-            // Same root, now sort by immediate parent to keep siblings together
-            let a_parent = &a_project.parent_uuid;
-            let b_parent = &b_project.parent_uuid;
-            let parent_cmp = a_parent.cmp(b_parent);
-            if parent_cmp != std::cmp::Ordering::Equal {
-                return parent_cmp;
+            // Same root, now sort by the path of ancestor names so a branch stays together
+            // at every depth instead of just under its immediate parent.
+            let a_path = self.project_path_names(a_project);
+            let b_path = self.project_path_names(b_project);
+            // Compare ancestor segments only (everything but the project's own name), so
+            // two siblings with the same path prefix fall through to the favorite/name tie
+            // break below instead of being ordered by their own name twice.
+            let path_cmp = a_path[..a_path.len() - 1].cmp(&b_path[..b_path.len() - 1]);
+            if path_cmp != std::cmp::Ordering::Equal {
+                return path_cmp;
             }
 
-            // Same immediate parent (siblings), sort favorites first, then by name
+            // Same ancestor path (siblings), sort favorites first, then by name
             match (a_project.is_favorite, b_project.is_favorite) {
                 (true, false) => std::cmp::Ordering::Less, // a (favorite) comes before b (non-favorite)
                 (false, true) => std::cmp::Ordering::Greater, // a (non-favorite) comes after b (favorite)
@@ -360,10 +361,24 @@ impl SidebarComponent {
         sorted
     }
 
-    /// Get the root project ID (top-level parent)
-    /// Since Todoist only has parent/child, root is either the project itself or its parent
+    /// Walk up the parent chain and return the id of the top-level ancestor. Nesting depth
+    /// is unlimited, so this may climb several levels, not just one. A cycle in the data
+    /// (broken sync, manual DB edit) would otherwise loop forever; stop and settle for the
+    /// last project seen once a uuid repeats.
     fn get_root_project_id(&self, project: &project::Model) -> Uuid {
-        project.parent_uuid.unwrap_or(project.uuid)
+        let mut visited = std::collections::HashSet::new();
+        let mut current = project;
+        visited.insert(current.uuid);
+        while let Some(parent_uuid) = current.parent_uuid {
+            if !visited.insert(parent_uuid) {
+                break;
+            }
+            match self.projects.iter().find(|p| p.uuid == parent_uuid) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        current.uuid
     }
 
     /// Get the root project (top-level parent) - always returns from self.projects
@@ -373,6 +388,75 @@ impl SidebarComponent {
             .iter()
             .find(|p| p.uuid == root_id)
             .expect("Root project should exist in projects list")
+    }
+
+    /// Full path of project names from root to `project`, e.g. `["Test", "Test Sub 1"]`.
+    /// Used to order sibling branches together regardless of nesting depth. Cycle-safe like
+    /// `get_root_project_id`.
+    fn project_path_names(&self, project: &project::Model) -> Vec<String> {
+        let mut names = vec![project.name.clone()];
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(project.uuid);
+        let mut current = project;
+        while let Some(parent_uuid) = current.parent_uuid {
+            if !visited.insert(parent_uuid) {
+                break;
+            }
+            match self.projects.iter().find(|p| p.uuid == parent_uuid) {
+                Some(parent) => {
+                    names.push(parent.name.clone());
+                    current = parent;
+                }
+                None => break,
+            }
+        }
+        names.reverse();
+        names
+    }
+
+    /// Number of ancestors above `project` (0 for a root project). Cycle-safe like
+    /// `get_root_project_id`.
+    fn project_depth(&self, project: &project::Model) -> usize {
+        let mut depth = 0;
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(project.uuid);
+        let mut current = project;
+        while let Some(parent_uuid) = current.parent_uuid {
+            if !visited.insert(parent_uuid) {
+                break;
+            }
+            match self.projects.iter().find(|p| p.uuid == parent_uuid) {
+                Some(parent) => {
+                    depth += 1;
+                    current = parent;
+                }
+                None => break,
+            }
+        }
+        depth
+    }
+
+    /// Whether any ancestor of `project` (not just its immediate parent) is collapsed.
+    /// Cycle-safe like `get_root_project_id`.
+    fn has_collapsed_ancestor(&self, project: &project::Model) -> bool {
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(project.uuid);
+        let mut current = project;
+        while let Some(parent_uuid) = current.parent_uuid {
+            if !visited.insert(parent_uuid) {
+                break;
+            }
+            if let Some(&is_expanded) = self.folder_states.get(&parent_uuid.to_string()) {
+                if !is_expanded {
+                    return true;
+                }
+            }
+            match self.projects.iter().find(|p| p.uuid == parent_uuid) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        false
     }
 
     /// Convert list index to SidebarSelection
@@ -912,6 +996,28 @@ mod tests {
         }
     }
 
+    fn nested_project_model(name: &str, parent_uuid: Uuid) -> project::Model {
+        let mut project = project_model(name);
+        project.parent_uuid = Some(parent_uuid);
+        project
+    }
+
+    /// The project item at `index`, panicking if it is some other kind of row.
+    fn project_item_at(sidebar: &SidebarComponent, index: usize) -> &project::Model {
+        match &sidebar.items[index] {
+            SidebarItemType::Project { project, .. } => project,
+            other => panic!("expected a project row at {index}, got {other:?}"),
+        }
+    }
+
+    /// The `depth` field of the project item at `index`.
+    fn depth_at(sidebar: &SidebarComponent, index: usize) -> usize {
+        match &sidebar.items[index] {
+            SidebarItemType::Project { depth, .. } => *depth,
+            other => panic!("expected a project row at {index}, got {other:?}"),
+        }
+    }
+
     fn sidebar_with(projects: Vec<project::Model>, labels: Vec<label::Model>) -> SidebarComponent {
         let mut sidebar = SidebarComponent::new();
         sidebar.update_data(projects, labels);
@@ -1142,6 +1248,105 @@ mod tests {
 
         press(&mut sidebar, KeyCode::Char('L'));
         assert_eq!(sidebar.items.len(), 7, "the child is back once the folder is expanded");
+    }
+
+    /// Regression test: a grandchild project used to render at the same indentation as its
+    /// parent, because depth only checked for the presence of a parent instead of counting
+    /// the whole ancestor chain.
+    #[test]
+    fn grandchild_indents_deeper_than_its_parent() {
+        let grandparent = project_model("Test");
+        let parent = nested_project_model("Test Sub 1", grandparent.uuid);
+        let child = nested_project_model("Test Sub 2", parent.uuid);
+        let mut sidebar = sidebar_with(vec![grandparent.clone(), parent.clone(), child.clone()], Vec::new());
+        // The Projects group starts folded; expand it so the projects are visible rows.
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+
+        // Rows after the three views and the Labels/Projects headers: Test, Test Sub 1,
+        // Test Sub 2.
+        assert_eq!(project_item_at(&sidebar, 5).uuid, grandparent.uuid);
+        assert_eq!(project_item_at(&sidebar, 6).uuid, parent.uuid);
+        assert_eq!(project_item_at(&sidebar, 7).uuid, child.uuid);
+
+        // Depth counts the Projects group header as the top of the hierarchy, so a
+        // top-level project sits one level under it, its child two, a grandchild three.
+        assert_eq!(depth_at(&sidebar, 5), 1);
+        assert_eq!(depth_at(&sidebar, 6), 2);
+        assert_eq!(depth_at(&sidebar, 7), 3, "a grandchild must sit deeper than its parent");
+    }
+
+    /// Regression test: collapsing a grandparent used to leave its grandchildren visible,
+    /// because only the immediate parent's expanded state was checked.
+    #[test]
+    fn collapsing_a_grandparent_hides_every_descendant() {
+        let grandparent = project_model("Test");
+        let parent = nested_project_model("Test Sub 1", grandparent.uuid);
+        let child = nested_project_model("Test Sub 2", parent.uuid);
+        let mut sidebar = sidebar_with(vec![grandparent.clone(), parent, child], Vec::new());
+        sidebar.set_focused(false);
+        // The Projects group starts folded; expand it so the grandparent is a visible row.
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+
+        // Cursor on the grandparent: 3 views + Labels header + Projects header = index 5.
+        sidebar.list_state.select(Some(5));
+        press(&mut sidebar, KeyCode::Char('H'));
+
+        assert_eq!(
+            sidebar.items.len(),
+            6,
+            "both the child and the grandchild must be hidden, not just the immediate child"
+        );
+    }
+
+    /// Branches must stay together at any depth, not just directly under their parent.
+    #[test]
+    fn sort_keeps_deep_branches_together() {
+        let alpha = project_model("Alpha");
+        let alpha_child = nested_project_model("Child", alpha.uuid);
+        let alpha_grandchild = nested_project_model("Grandchild", alpha_child.uuid);
+        let beta = project_model("Beta");
+
+        // Shuffle the input order; the sidebar must still group Alpha's whole branch
+        // together, ahead of Beta, by name.
+        let mut sidebar = sidebar_with(
+            vec![beta.clone(), alpha_grandchild.clone(), alpha.clone(), alpha_child.clone()],
+            Vec::new(),
+        );
+        // The Projects group starts folded; expand it so the projects are visible rows.
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+
+        let order: Vec<Uuid> = (5..9).map(|i| project_item_at(&sidebar, i).uuid).collect();
+        assert_eq!(
+            order,
+            vec![alpha.uuid, alpha_child.uuid, alpha_grandchild.uuid, beta.uuid],
+            "Alpha's branch must stay together ahead of Beta"
+        );
+    }
+
+    /// A cycle in the parent chain (corrupt data from a broken sync or manual DB edit) must
+    /// not hang the UI: building the item list must terminate.
+    #[test]
+    fn a_cycle_in_parent_uuids_does_not_hang() {
+        let mut a = project_model("A");
+        let mut b = project_model("B");
+        a.parent_uuid = Some(b.uuid);
+        b.parent_uuid = Some(a.uuid);
+
+        let mut sidebar = sidebar_with(vec![a, b], Vec::new());
+        // The Projects group starts folded; expand it so the cyclic projects actually get
+        // walked by build_item_list instead of being skipped over unexpanded.
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+        // Building the item list above already proves termination; just sanity-check both
+        // projects still show up.
+        assert_eq!(
+            sidebar.items.len(),
+            7,
+            "3 views + Labels header + Projects header + 2 projects"
+        );
     }
 
     #[test]

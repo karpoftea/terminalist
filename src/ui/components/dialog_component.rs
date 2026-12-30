@@ -112,18 +112,16 @@ impl DialogComponent {
         self.sync_service = Some(sync_service);
     }
 
-    /// Get root projects (projects without a parent) for parent selection. A deleted
-    /// project is excluded: the backend has already dropped it, so parenting a new
-    /// project under it, or moving a task into it, would fail remotely.
-    pub fn get_root_projects(&self) -> Vec<&project::Model> {
-        self.projects
-            .iter()
-            .filter(|project| project.parent_uuid.is_none() && !project.is_deleted)
-            .collect()
+    /// Get every project eligible as a parent for a new project: all of them (nesting
+    /// depth is unlimited, the server is the source of truth for any limit) except a
+    /// deleted one. The backend has already dropped a deleted project, so parenting a
+    /// new project under it, or moving a task into it, would fail remotely.
+    pub fn get_parent_candidates(&self) -> Vec<&project::Model> {
+        self.projects.iter().filter(|project| !project.is_deleted).collect()
     }
 
     /// Get all non-inbox projects for task creation (excludes inbox project). Same
-    /// exclusion as `get_root_projects`: a deleted project is gone on the backend.
+    /// exclusion as `get_parent_candidates`: a deleted project is gone on the backend.
     pub fn get_task_projects(&self) -> Vec<&project::Model> {
         self.projects
             .iter()
@@ -224,9 +222,9 @@ impl DialogComponent {
             Some(DialogType::ProjectCreation) => {
                 if !self.input_buffer.is_empty() {
                     let parent_uuid = if let Some(parent_index) = self.selected_parent_project_index {
-                        let root_projects = self.get_root_projects();
-                        if parent_index < root_projects.len() {
-                            Some(root_projects[parent_index].uuid)
+                        let parent_candidates = self.get_parent_candidates();
+                        if parent_index < parent_candidates.len() {
+                            Some(parent_candidates[parent_index].uuid)
                         } else {
                             None
                         }
@@ -370,13 +368,13 @@ impl DialogComponent {
     }
 
     fn render_project_creation_dialog(&self, f: &mut Frame, area: Rect) {
-        let root_projects = self.get_root_projects();
+        let parent_candidates = self.get_parent_candidates();
         project_dialogs::render_project_creation_dialog(
             f,
             area,
             &self.input_buffer,
             self.cursor_position,
-            &root_projects,
+            &parent_candidates,
             self.selected_parent_project_index,
             &self.theme,
         );
@@ -643,7 +641,7 @@ impl DialogComponent {
             }
             Some(DialogType::ProjectCreation) => {
                 self.selected_parent_project_index =
-                    cycle(self.selected_parent_project_index, self.get_root_projects().len());
+                    cycle(self.selected_parent_project_index, self.get_parent_candidates().len());
             }
             _ => {}
         }

@@ -16,7 +16,8 @@ use ratatui::{
 };
 
 /// Width of the indentation per hierarchy level, in columns. Same as the task
-/// list: the offset alone shows the hierarchy, no tree connectors.
+/// list: the offset alone shows the hierarchy, no tree connectors. Nesting
+/// depth is unlimited, so this is applied once per ancestor, not just once.
 const INDENT_WIDTH: usize = 2;
 
 /// Width of the fold slot every row reserves, in columns: a `▼ `/`▶ ` chevron
@@ -44,7 +45,8 @@ pub enum SidebarItemType {
         project: project::Model,
         /// Nesting depth, counting the Projects group as the top of the
         /// hierarchy: 0 for the inbox (it renders outside the group), 1 for a
-        /// top-level project, 2 for a subproject.
+        /// top-level project, 2 for its immediate child, 3 for a grandchild,
+        /// and so on. Nesting depth is unlimited.
         depth: usize,
         has_children: bool,
         is_expanded: bool,
