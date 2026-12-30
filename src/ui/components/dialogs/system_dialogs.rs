@@ -223,6 +223,8 @@ MANAGEMENT
 Management keys act on the focused panel:
 a           Create a task (task list); on the sidebar, create a project,
             or on a Labels/Projects group header what it holds
+s           Create a subtask under the selected task; it inherits the
+            parent's project and the parent auto-expands to show it
 e           Edit the selected task, or the project/label under the
             sidebar cursor
 d           Delete the selected task, or the project/label under the

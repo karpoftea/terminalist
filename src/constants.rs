@@ -14,6 +14,7 @@ pub const SUCCESS_TASK_DELETED: &str = "✅ Task deleted";
 pub const SUCCESS_TASK_UPDATED: &str = "✅ Task updated";
 pub const SUCCESS_TASK_CREATED_PROJECT: &str = "✅ Task created in project";
 pub const SUCCESS_TASK_CREATED_INBOX: &str = "✅ Task created in inbox";
+pub const SUCCESS_SUBTASK_CREATED: &str = "✅ Subtask created";
 pub const SUCCESS_TASK_DUE_TODAY: &str = "✅ Task due date set to today";
 pub const SUCCESS_TASK_DUE_TOMORROW: &str = "✅ Task due date set to tomorrow";
 pub const SUCCESS_TASK_DUE_MONDAY: &str = "✅ Task due date set to next Monday";
@@ -53,6 +54,7 @@ pub const ERROR_CLIPBOARD_COPY_FAILED: &str = "❌ Failed to copy to clipboard";
 // UI Messages
 pub const CONFIG_GENERATED: &str = "✅ Generated default configuration file";
 pub const UI_NO_TASK_SELECTED_DUE_DATE: &str = "No task selected to set due date";
+pub const UI_NO_TASK_SELECTED_SUBTASK: &str = "No task selected to add a subtask to";
 pub const UI_LOADING_DATA: &str = "Loading data";
 
 /// How long a success toast lingers before it fades on its own.

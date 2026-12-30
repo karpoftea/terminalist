@@ -132,6 +132,25 @@ impl AppComponent {
                 });
                 Action::None
             }
+            Action::CreateSubtask {
+                content,
+                parent_uuid,
+                project_uuid,
+            } => {
+                info!("Task: Creating subtask '{}' under {}", content, parent_uuid);
+                // Subtasks start out collapsed behind their parent's chevron; the parent
+                // has to be expanded before the reload lands, or the new subtask would be
+                // created but stay invisible. The child-count guard in expand_task would
+                // otherwise refuse this: at this point self.state.tasks does not know
+                // about the new subtask yet.
+                self.task_list.force_expand_task(parent_uuid);
+                self.spawn(Operation::CreateSubtask {
+                    content,
+                    parent: parent_uuid,
+                    project: project_uuid,
+                });
+                Action::None
+            }
             Action::CompleteTask(task) => {
                 // Kept from before the operations rework: a task storage does not know about
                 // is not sent. See the note in the PR about that silently doing nothing.

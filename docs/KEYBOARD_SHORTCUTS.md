@@ -31,6 +31,7 @@ Act with the task list focused:
 
 - **`Space`** or **`Enter`** Toggle the selected task. A pending task is completed, a completed or deleted one is restored.
 - **`a`** Create new task
+- **`s`** Create a subtask under the selected task; it inherits the parent's project and the parent auto-expands to show it
 - **`e`** Edit selected task
 - **`d`** or **`Delete`** Delete selected task (with confirmation). A deleted task is restored instead.
 - **`p`** Cycle task priority

@@ -80,6 +80,70 @@ fn test_task_edit_submits_move_only_when_project_changed() {
     }
 }
 
+/// Submitting the subtask dialog carries the parent and its project through untouched;
+/// there is nothing in this dialog that could change them.
+#[test]
+fn test_subtask_creation_submits_with_the_fixed_parent_and_project() {
+    let parent_uuid = Uuid::new_v4();
+    let project_uuid = Uuid::new_v4();
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::SubtaskCreation {
+        parent_uuid,
+        parent_content: "Buy milk".to_string(),
+        project_uuid: Some(project_uuid),
+    }));
+
+    for ch in "Pick 2% milk".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateSubtask {
+            content,
+            parent_uuid: submitted_parent,
+            project_uuid: submitted_project,
+        } => {
+            assert_eq!(content, "Pick 2% milk");
+            assert_eq!(submitted_parent, parent_uuid);
+            assert_eq!(submitted_project, Some(project_uuid));
+        }
+        other => panic!("expected CreateSubtask, got {other:?}"),
+    }
+}
+
+/// An empty subtask content does not submit, same as every other creation dialog.
+#[test]
+fn test_subtask_creation_with_empty_content_does_not_submit() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::SubtaskCreation {
+        parent_uuid: Uuid::new_v4(),
+        parent_content: "Buy milk".to_string(),
+        project_uuid: None,
+    }));
+
+    assert!(matches!(press(&mut dialog, KeyCode::Enter), Action::None));
+}
+
+/// Tab has nothing to cycle in the subtask dialog: the project is inherited from the
+/// parent, not picked, so the key is a no-op rather than touching unrelated state.
+#[test]
+fn test_subtask_creation_tab_does_nothing() {
+    let parent_uuid = Uuid::new_v4();
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::SubtaskCreation {
+        parent_uuid,
+        parent_content: "Buy milk".to_string(),
+        project_uuid: None,
+    }));
+
+    assert!(matches!(press(&mut dialog, KeyCode::Tab), Action::None));
+    dialog.input_buffer = "content".to_string();
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateSubtask { project_uuid, .. } => assert_eq!(project_uuid, None),
+        other => panic!("expected CreateSubtask, got {other:?}"),
+    }
+}
+
 /// 'y' on an error dialog asks the app layer to copy its message, instead of the usual
 /// any-key-dismisses behavior.
 #[test]

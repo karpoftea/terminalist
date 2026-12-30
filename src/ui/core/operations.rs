@@ -61,6 +61,11 @@ pub enum Operation {
         content: String,
         project: Option<Uuid>,
     },
+    CreateSubtask {
+        content: String,
+        parent: Uuid,
+        project: Option<Uuid>,
+    },
     EditTask {
         task: Uuid,
         content: String,
@@ -100,6 +105,7 @@ impl Operation {
                 Some(project) => format!("Create task: in project {project}"),
                 None => "Create task: in inbox".to_string(),
             },
+            Operation::CreateSubtask { parent, .. } => format!("Create subtask: under {parent}"),
             Operation::EditTask { task, move_to, .. } => match move_to {
                 Some(project) => format!("Edit task: {task} -> project {project}"),
                 None => format!("Edit task: {task}"),
@@ -153,11 +159,19 @@ impl Operation {
                 } else {
                     SUCCESS_TASK_CREATED_INBOX
                 };
-                match sync.create_task(&content, project).await {
+                match sync.create_task(&content, project, None).await {
                     Ok(()) => done(landed, content),
                     Err(e) => failed(ERROR_TASK_CREATE_FAILED, e),
                 }
             }
+            Operation::CreateSubtask {
+                content,
+                parent,
+                project,
+            } => match sync.create_task(&content, project, Some(parent)).await {
+                Ok(()) => done(SUCCESS_SUBTASK_CREATED, content),
+                Err(e) => failed(ERROR_TASK_CREATE_FAILED, e),
+            },
             Operation::EditTask { task, content, move_to } => {
                 if let Err(e) = sync.update_task_content(&task, &content).await {
                     return failed(ERROR_TASK_UPDATE_FAILED, e);

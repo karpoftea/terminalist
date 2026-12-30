@@ -176,6 +176,23 @@ impl DialogComponent {
                     Action::None
                 }
             }
+            Some(DialogType::SubtaskCreation {
+                parent_uuid,
+                project_uuid,
+                ..
+            }) => {
+                if !self.input_buffer.is_empty() {
+                    let action = Action::CreateSubtask {
+                        content: self.input_buffer.clone(),
+                        parent_uuid: *parent_uuid,
+                        project_uuid: *project_uuid,
+                    };
+                    self.clear_dialog();
+                    action
+                } else {
+                    Action::None
+                }
+            }
             Some(DialogType::TaskEdit {
                 task_uuid,
                 project_uuid,
@@ -322,6 +339,17 @@ impl DialogComponent {
             &task_projects,
             self.selected_task_project_index(),
             false, // is_editing
+            &self.theme,
+        );
+    }
+
+    fn render_subtask_creation_dialog(&self, f: &mut Frame, area: Rect, parent_content: &str) {
+        task_dialogs::render_subtask_dialog(
+            f,
+            area,
+            &self.input_buffer,
+            self.cursor_position,
+            parent_content,
             &self.theme,
         );
     }
@@ -748,6 +776,9 @@ impl Component for DialogComponent {
         if let Some(dialog_type) = self.dialog_type.clone() {
             match dialog_type {
                 DialogType::TaskCreation { .. } => self.render_task_creation_dialog(f, rect),
+                DialogType::SubtaskCreation { parent_content, .. } => {
+                    self.render_subtask_creation_dialog(f, rect, &parent_content);
+                }
                 DialogType::TaskEdit { .. } => self.render_task_edit_dialog(f, rect),
                 DialogType::ProjectCreation => {
                     self.render_project_creation_dialog(f, rect);

@@ -377,4 +377,14 @@ mod tests {
             TodoistBackend::create_task_args_to_todoist(backend_create_task_args("2312345678".to_string()));
         assert_eq!(todoist_args.project_id.as_deref(), Some("2312345678"));
     }
+
+    #[test]
+    fn create_subtask_passes_parent_id_through() {
+        // A subtask carries its parent's remote ID; the backend forwards it as-is
+        // so the API files the new task under that parent.
+        let mut args = backend_create_task_args("2312345678".to_string());
+        args.parent_remote_id = Some("6X7rf9x6pv2FGghW".to_string());
+        let todoist_args = TodoistBackend::create_task_args_to_todoist(args);
+        assert_eq!(todoist_args.parent_id.as_deref(), Some("6X7rf9x6pv2FGghW"));
+    }
 }

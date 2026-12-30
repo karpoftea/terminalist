@@ -54,6 +54,11 @@ pub enum Action {
         content: String,
         project_uuid: Option<Uuid>,
     },
+    CreateSubtask {
+        content: String,
+        parent_uuid: Uuid,
+        project_uuid: Option<Uuid>,
+    },
     EditTask {
         task_uuid: Uuid,
         content: String,
@@ -126,6 +131,11 @@ pub enum Action {
 pub enum DialogType {
     TaskCreation {
         default_project_uuid: Option<Uuid>,
+    },
+    SubtaskCreation {
+        parent_uuid: Uuid,
+        parent_content: String,
+        project_uuid: Option<Uuid>,
     },
     TaskEdit {
         task_uuid: Uuid,

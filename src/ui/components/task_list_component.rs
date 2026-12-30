@@ -7,7 +7,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::config::DisplayConfig;
-use crate::constants::{HEADER_OVERDUE, HEADER_TODAY, HEADER_TOMORROW, UI_NO_TASK_SELECTED_DUE_DATE};
+use crate::constants::{
+    HEADER_OVERDUE, HEADER_TODAY, HEADER_TOMORROW, UI_NO_TASK_SELECTED_DUE_DATE, UI_NO_TASK_SELECTED_SUBTASK,
+};
 use crate::entities::{label, project, section, task};
 use crate::theme::Theme;
 use crate::ui::components::scrollbar_helper::ScrollbarHelper;
@@ -587,6 +589,17 @@ impl TaskListComponent {
         }
     }
 
+    /// Mark `task_uuid` as expanded in the current view even though it has no
+    /// children yet.
+    ///
+    /// Used right after creating a subtask: at that moment `self.tasks` has not
+    /// seen the new child yet, so `expand_task`'s child-count guard would refuse
+    /// to open it, and the subtask would land hidden behind a collapsed parent
+    /// once the reload lands.
+    pub fn force_expand_task(&mut self, task_uuid: Uuid) {
+        self.expanded_tasks.entry(self.sidebar_selection).or_default().insert(task_uuid);
+    }
+
     /// Collapse `task_uuid`'s subtask list in the current view.
     ///
     /// Expansion entries deeper in the tree are kept, so expanding the task
@@ -816,6 +829,17 @@ impl Component for TaskListComponent {
                     })
                 } else {
                     Action::None
+                }
+            }
+            KeyCode::Char('s') => {
+                if let Some(task) = self.get_selected_task() {
+                    Action::ShowDialog(DialogType::SubtaskCreation {
+                        parent_uuid: task.uuid,
+                        parent_content: task.content.clone(),
+                        project_uuid: Some(task.project_uuid),
+                    })
+                } else {
+                    Action::ShowDialog(DialogType::Info(UI_NO_TASK_SELECTED_SUBTASK.to_string()))
                 }
             }
             KeyCode::Delete | KeyCode::Char('d') => {

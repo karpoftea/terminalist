@@ -112,18 +112,32 @@ impl SyncService {
     /// # Arguments
     /// * `content` - The content/description of the new task
     /// * `project_uuid` - Optional local project UUID to assign the task to a specific project
+    /// * `parent_uuid` - Optional local task UUID to create this task as a subtask of.
+    ///   The caller is expected to pass the parent's own `project_uuid` here too, since
+    ///   Todoist assigns a subtask to its parent's project regardless of what is sent.
     ///
     /// # Errors
     /// Returns an error if the backend call fails or local storage update fails
-    pub async fn create_task(&self, content: &str, project_uuid: Option<Uuid>) -> Result<()> {
-        // Look up remote_id for project if provided
-        let remote_project_id = {
+    pub async fn create_task(
+        &self,
+        content: &str,
+        project_uuid: Option<Uuid>,
+        parent_uuid: Option<Uuid>,
+    ) -> Result<()> {
+        // Look up remote_id for project and parent task, if provided
+        let (remote_project_id, remote_parent_id) = {
             let storage = self.storage.lock().await;
-            if let Some(uuid) = project_uuid {
+            let project = if let Some(uuid) = project_uuid {
                 Some(ProjectRepository::get_remote_id(&storage.conn, &uuid).await?)
             } else {
                 None
-            }
+            };
+            let parent = if let Some(uuid) = parent_uuid {
+                Some(TaskRepository::get_remote_id(&storage.conn, &uuid).await?)
+            } else {
+                None
+            };
+            (project, parent)
             // Lock is automatically dropped here when storage goes out of scope
         };
 
@@ -135,7 +149,7 @@ impl SyncService {
             // sentinel to an omitted `project_id` API parameter.
             project_remote_id: remote_project_id.unwrap_or_default(),
             section_remote_id: None,
-            parent_remote_id: None,
+            parent_remote_id: remote_parent_id,
             priority: None,
             due_date: None,
             due_datetime: None,

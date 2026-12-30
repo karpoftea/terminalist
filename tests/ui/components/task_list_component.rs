@@ -5,7 +5,7 @@ use terminalist::entities::{project, section, task};
 use terminalist::theme::Theme;
 use terminalist::ui::components::task_list_item_component::{TaskItem, TaskListItemType};
 use terminalist::ui::components::TaskListComponent;
-use terminalist::ui::core::actions::Action;
+use terminalist::ui::core::actions::{Action, DialogType};
 use terminalist::ui::core::{Component, SidebarSelection};
 use uuid::Uuid;
 
@@ -408,4 +408,82 @@ fn test_y_without_a_selected_task_does_nothing() {
     let mut component = TaskListComponent::new();
     let action = component.handle_key_events(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(matches!(action, Action::None));
+}
+
+/// `s` on the selected task opens the subtask dialog pre-filled with that
+/// task as the parent and its own project, so the subtask lands in the same
+/// place without the user having to pick anything.
+#[test]
+fn test_s_opens_subtask_creation_for_the_selected_task() {
+    let project_uuid = Uuid::new_v4();
+    let task = task_model(project_uuid, None, "buy milk");
+    let task_uuid = task.uuid;
+
+    let mut component = TaskListComponent::new();
+    component.update_data(
+        vec![task],
+        Vec::new(),
+        vec![project_model(project_uuid)],
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+
+    let action = component.handle_key_events(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+    match action {
+        Action::ShowDialog(DialogType::SubtaskCreation {
+            parent_uuid,
+            parent_content,
+            project_uuid: dialog_project_uuid,
+        }) => {
+            assert_eq!(parent_uuid, task_uuid);
+            assert_eq!(parent_content, "buy milk");
+            assert_eq!(dialog_project_uuid, Some(project_uuid));
+        }
+        other => panic!("expected a SubtaskCreation dialog, got {other:?}"),
+    }
+}
+
+/// With nothing selected, `s` shows an info dialog instead of silently doing
+/// nothing — there is no task to hang a subtask off of.
+#[test]
+fn test_s_without_a_selected_task_shows_info_dialog() {
+    let mut component = TaskListComponent::new();
+    let action = component.handle_key_events(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+    assert!(matches!(action, Action::ShowDialog(DialogType::Info(_))));
+}
+
+/// Creating a subtask has to reveal it immediately, even though at the moment
+/// of the key press the parent has no children yet: `force_expand_task` marks
+/// it expanded regardless, so the reload that brings the new subtask in finds
+/// the parent already open.
+#[test]
+fn test_force_expand_task_reveals_a_child_that_does_not_exist_yet() {
+    let project_uuid = Uuid::new_v4();
+    let parent = task_model(project_uuid, None, "parent");
+    let parent_uuid = parent.uuid;
+
+    let mut component = TaskListComponent::new();
+    component.update_data(
+        vec![parent.clone()],
+        Vec::new(),
+        vec![project_model(project_uuid)],
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+
+    // Expand before the child exists: expand_task's child-count guard would
+    // refuse this, which is exactly why force_expand_task bypasses it.
+    component.force_expand_task(parent_uuid);
+
+    let mut child = task_model(project_uuid, None, "child");
+    child.parent_uuid = Some(parent_uuid);
+    component.update_data(
+        vec![parent, child],
+        Vec::new(),
+        vec![project_model(project_uuid)],
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+
+    assert_eq!(rendered_task_contents(&component), vec!["parent", "child"]);
 }
