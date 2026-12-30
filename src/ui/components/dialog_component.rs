@@ -19,6 +19,19 @@ use uuid::Uuid;
 
 use crate::ui::components::dialogs::{label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs};
 
+/// A field a multi-field dialog can put the keyboard focus on. `Tab`/`Shift+Tab` cycle
+/// through whichever of these the open dialog actually has; a dialog with a single field
+/// (label creation, for instance) has a cycle of one and `Tab` is a no-op.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogField {
+    /// The free-text field: task content, project name, or label name depending on
+    /// which dialog is open.
+    Text,
+    /// The task's project, or a new project's parent project. Stepped with `←`/`→`
+    /// instead of typed into.
+    Selector,
+}
+
 /// Modal dialog component that handles various user interactions.
 ///
 /// This component serves as a container for different types of dialogs:
@@ -50,7 +63,10 @@ pub struct DialogComponent {
     pub selected_project_index: usize,
     pub selected_parent_project_index: Option<usize>, // For project creation parent selection
     pub selected_task_project_uuid: Option<Uuid>,     // Selected project in the task dialog (None = Inbox)
-    pub task_project_explicitly_selected: bool,       // Track if user explicitly selected a project via Tab
+    pub task_project_touched: bool,                   // Track if the user stepped the project with ←/→
+    /// Which field `Tab`/`Shift+Tab`/text input currently target. Reset to `Text`
+    /// whenever a dialog opens.
+    focused_field: DialogField,
     // Scrolling support for long content dialogs
     pub scroll_offset: usize,
     pub scrollbar_state: ScrollbarState,
@@ -79,7 +95,8 @@ impl DialogComponent {
             selected_project_index: 0,
             selected_parent_project_index: None,
             selected_task_project_uuid: None, // No project selected initially (Inbox)
-            task_project_explicitly_selected: false, // User hasn't used Tab yet
+            task_project_touched: false,      // User hasn't stepped the project with ←/→ yet
+            focused_field: DialogField::Text,
             scroll_offset: 0,
             scrollbar_state: ScrollbarState::new(0),
             search_results: Vec::new(),
@@ -151,12 +168,12 @@ impl DialogComponent {
         match &self.dialog_type {
             Some(DialogType::TaskCreation { default_project_uuid }) => {
                 if !self.input_buffer.is_empty() {
-                    // Determine the project UUID based on whether user explicitly selected via Tab
-                    let project_uuid = if self.task_project_explicitly_selected {
-                        // User pressed Tab - use their selection (could be None for Inbox or Some(uuid) for a project)
+                    // Determine the project UUID based on whether the user stepped the selector
+                    let project_uuid = if self.task_project_touched {
+                        // User pressed ←/→ - use their selection (could be None for Inbox or Some(uuid) for a project)
                         self.selected_task_project_uuid
                     } else {
-                        // User didn't press Tab - use default project
+                        // User never touched the selector - use default project
                         *default_project_uuid
                     };
 
@@ -306,10 +323,46 @@ impl DialogComponent {
         self.selected_project_index = 0;
         self.selected_parent_project_index = None;
         self.selected_task_project_uuid = None; // Reset to Inbox for task creation
-        self.task_project_explicitly_selected = false; // Reset selection flag
+        self.task_project_touched = false; // Reset selector-touched flag
+        self.focused_field = DialogField::Text;
         self.scroll_offset = 0;
         self.scrollbar_state = ScrollbarState::new(0);
         self.search_results.clear();
+    }
+
+    /// The fields the open dialog's `Tab` cycle actually has, in order. A dialog with a
+    /// single field (label creation/edit, project edit, subtask creation) returns one
+    /// entry, so `Tab` has nothing to move to and stays a no-op.
+    fn dialog_fields(&self) -> &'static [DialogField] {
+        match self.dialog_type {
+            Some(DialogType::TaskCreation { .. } | DialogType::TaskEdit { .. } | DialogType::ProjectCreation) => {
+                &[DialogField::Text, DialogField::Selector]
+            }
+            _ => &[DialogField::Text],
+        }
+    }
+
+    /// Whether `field` currently has the keyboard focus.
+    fn is_focused(&self, field: DialogField) -> bool {
+        self.focused_field == field
+    }
+
+    /// `Tab` steps to the next field in `dialog_fields()`, `Shift+Tab` to the previous;
+    /// both wrap around. A single-field dialog cycles onto itself.
+    fn cycle_focus(&mut self, backward: bool) {
+        let fields = self.dialog_fields();
+        let Some(current) = fields.iter().position(|field| *field == self.focused_field) else {
+            // The focus was left on a field this dialog doesn't have (e.g. a dialog
+            // switched since); fall back to the first one rather than panicking.
+            self.focused_field = fields[0];
+            return;
+        };
+        let next = if backward {
+            (current + fields.len() - 1) % fields.len()
+        } else {
+            (current + 1) % fields.len()
+        };
+        self.focused_field = fields[next];
     }
 
     fn scroll_up(&mut self) {
@@ -346,6 +399,7 @@ impl DialogComponent {
             &task_projects,
             self.selected_task_project_index(),
             false, // is_editing
+            self.is_focused(DialogField::Text),
             &self.theme,
         );
     }
@@ -376,6 +430,7 @@ impl DialogComponent {
             self.cursor_position,
             &parent_candidates,
             self.selected_parent_project_index,
+            self.is_focused(DialogField::Text),
             &self.theme,
         );
     }
@@ -421,6 +476,7 @@ impl DialogComponent {
             &projects,
             selected,
             true, // is_editing
+            self.is_focused(DialogField::Text),
             &self.theme,
         );
     }
@@ -558,9 +614,18 @@ impl DialogComponent {
     }
 }
 
-/// Advance a cursor over `len` items, through a virtual "none" slot after the last one.
-fn cycle(current: Option<usize>, len: usize) -> Option<usize> {
-    let next = current.map_or(0, |index| (index + 1) % (len + 1));
+/// Advance a cursor over `len` items, through a virtual "none" slot after the last one
+/// (or before the first, going `backward`).
+fn cycle(current: Option<usize>, len: usize, backward: bool) -> Option<usize> {
+    let modulus = len + 1;
+    // `current == None` sits at the virtual slot, position `len`, so stepping forward
+    // from it lands on index 0 and stepping backward lands on the last real index.
+    let position = current.unwrap_or(len);
+    let next = if backward {
+        (position + len) % modulus
+    } else {
+        (position + 1) % modulus
+    };
     (next < len).then_some(next)
 }
 
@@ -618,30 +683,43 @@ impl DialogComponent {
         false
     }
 
-    /// `Tab` cycles the project selector of whichever dialog is open.
-    fn cycle_project_selection(&mut self) {
+    /// `←`/`→` steps the focused selector field of whichever dialog is open. A no-op
+    /// unless `DialogField::Selector` currently has the focus.
+    fn step_selector(&mut self, backward: bool) {
+        if !self.is_focused(DialogField::Selector) {
+            return;
+        }
         match self.dialog_type {
             // Editing: every project is a valid destination, inbox included, and the task
-            // always sits in one of them.
+            // always sits in one of them. No "none" slot, so a plain modulo cycle.
             Some(DialogType::TaskEdit { .. }) if !self.projects.is_empty() => {
+                let len = self.projects.len();
                 let current = self
                     .selected_task_project_uuid
-                    .and_then(|uuid| self.projects.iter().position(|project| project.uuid == uuid));
-                let next = current.map_or(0, |index| (index + 1) % self.projects.len());
+                    .and_then(|uuid| self.projects.iter().position(|project| project.uuid == uuid))
+                    .unwrap_or(0);
+                let next = if backward {
+                    (current + len - 1) % len
+                } else {
+                    (current + 1) % len
+                };
                 self.selected_task_project_uuid = Some(self.projects[next].uuid);
             }
             // Creating: the inbox is the "none" slot at the end of the cycle.
             Some(DialogType::TaskCreation { .. }) => {
                 let uuids: Vec<Uuid> = self.get_task_projects().iter().map(|project| project.uuid).collect();
-                self.task_project_explicitly_selected = true;
+                self.task_project_touched = true;
                 let current = self
                     .selected_task_project_uuid
                     .and_then(|uuid| uuids.iter().position(|candidate| *candidate == uuid));
-                self.selected_task_project_uuid = cycle(current, uuids.len()).map(|next| uuids[next]);
+                self.selected_task_project_uuid = cycle(current, uuids.len(), backward).map(|next| uuids[next]);
             }
             Some(DialogType::ProjectCreation) => {
-                self.selected_parent_project_index =
-                    cycle(self.selected_parent_project_index, self.get_parent_candidates().len());
+                self.selected_parent_project_index = cycle(
+                    self.selected_parent_project_index,
+                    self.get_parent_candidates().len(),
+                    backward,
+                );
             }
             _ => {}
         }
@@ -694,13 +772,31 @@ impl Component for DialogComponent {
                 KeyCode::Esc => Action::HideDialog,
                 KeyCode::Enter => self.handle_submit(),
                 KeyCode::Tab => {
-                    self.cycle_project_selection();
+                    self.cycle_focus(false);
                     Action::None
                 }
-                code => {
+                KeyCode::BackTab => {
+                    self.cycle_focus(true);
+                    Action::None
+                }
+                // Left/Right mean different things depending on which field has focus:
+                // stepping the selector's options, or moving the text cursor. Routed here
+                // rather than in handle_input_key, which only ever sees the text field.
+                KeyCode::Left if self.is_focused(DialogField::Selector) => {
+                    self.step_selector(true);
+                    Action::None
+                }
+                KeyCode::Right if self.is_focused(DialogField::Selector) => {
+                    self.step_selector(false);
+                    Action::None
+                }
+                // Every other key is text editing, which only makes sense while the
+                // text field has focus; the selector has nothing to type into.
+                code if self.is_focused(DialogField::Text) => {
                     self.handle_input_key(code);
                     Action::None
                 }
+                _ => Action::None,
             },
         }
     }
@@ -759,6 +855,8 @@ impl Component for DialogComponent {
                     }
                 }
                 self.dialog_type = Some(dialog_type.clone());
+                // Every dialog opens with the text field focused, never the selector.
+                self.focused_field = DialogField::Text;
                 // Only reset project index for non-task-creation dialogs
                 if !is_task_creation {
                     self.selected_project_index = 0;

@@ -239,6 +239,16 @@ T           Set task due date to tomorrow
 w           Set task due date to next week (Monday)
 W           Set task due date to next week end (Saturday)
 
+DIALOGS
+-------
+Tab/S+Tab   Move the focus to the next/previous field; the focused
+            field's border is highlighted. A single-field dialog
+            leaves it a no-op.
+←/→         Text field focused: move the cursor. Selector field
+            focused (shown with ◂/▸ around its value): step through
+            its options, e.g. a task's project.
+Enter       Confirm. Esc cancels and closes.
+
 SYNC & DATA
 -----------
 r           Force sync with Todoist

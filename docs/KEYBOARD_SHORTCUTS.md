@@ -67,10 +67,10 @@ The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions 
 
 - **`Enter`** Confirm. In the search dialog, close it.
 - **`Esc`** Cancel and close
-- **`Tab`** Cycle the project of a task in the task create and edit dialogs, or the parent project in the project creation dialog
+- **`Tab`** / **`Shift+Tab`** Move the focus to the next/previous field. The focused field's border is highlighted; a dialog with a single field leaves it a no-op.
 - **Type** In the search dialog, filter all tasks by content as you type
-- **`Left/Right`** Move the cursor in the input field
-- **`Backspace/Delete`** Edit the input field
+- **`Left/Right`** With the text field focused, move the cursor in it. With a project selector focused (shown with `◂`/`▸` chevrons around its value), step through its options instead: the task's project in the task create and edit dialogs, or the parent project in the project creation dialog.
+- **`Backspace/Delete`** Edit the text field
 - **`y`** In the info and error dialogs, copy their message to the clipboard; `j/k` scrolls a long message and any other key closes them
 
 ## Help Panel Scrolling
