@@ -12,6 +12,7 @@ pub struct Model {
     pub name: String,
     pub order_index: i32,
     pub is_favorite: bool,
+    pub is_deleted: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

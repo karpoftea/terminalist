@@ -89,6 +89,7 @@ pub enum Action {
         name: String,
     },
     DeleteLabel(Uuid),
+    RestoreLabel(Uuid),
 
     // Sync operations
     StartSync,

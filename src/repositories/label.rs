@@ -47,6 +47,19 @@ impl LabelRepository {
         Ok(label::Entity::find().filter(label::Column::Name.eq(name)).one(conn).await?)
     }
 
+    /// Get a single label by remote_id and backend_uuid.
+    #[cfg(test)]
+    pub async fn get_by_remote_id<C>(conn: &C, backend_uuid: &Uuid, remote_id: &str) -> Result<Option<label::Model>>
+    where
+        C: ConnectionTrait,
+    {
+        Ok(label::Entity::find()
+            .filter(label::Column::BackendUuid.eq(*backend_uuid))
+            .filter(label::Column::RemoteId.eq(remote_id))
+            .one(conn)
+            .await?)
+    }
+
     /// Update a label in the database.
     pub async fn update<C>(conn: &C, label: label::ActiveModel) -> Result<label::Model>
     where

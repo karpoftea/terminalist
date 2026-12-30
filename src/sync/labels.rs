@@ -45,13 +45,19 @@ impl SyncService {
             name: ActiveValue::Set(api_label.name),
             order_index: ActiveValue::Set(api_label.order_index),
             is_favorite: ActiveValue::Set(api_label.is_favorite),
+            is_deleted: ActiveValue::Set(false),
         };
 
         use sea_orm::sea_query::OnConflict;
         let mut insert = label::Entity::insert(local_label);
         insert = insert.on_conflict(
             OnConflict::columns([label::Column::BackendUuid, label::Column::RemoteId])
-                .update_columns([label::Column::Name, label::Column::OrderIndex, label::Column::IsFavorite])
+                .update_columns([
+                    label::Column::Name,
+                    label::Column::OrderIndex,
+                    label::Column::IsFavorite,
+                    label::Column::IsDeleted,
+                ])
                 .to_owned(),
         );
         insert.exec(&storage.conn).await?;
@@ -89,7 +95,17 @@ impl SyncService {
         Ok(())
     }
 
-    /// Delete a label
+    /// Permanently deletes a label via the remote backend and marks it deleted locally.
+    ///
+    /// This method performs a hard delete of the label remotely, soft delete locally,
+    /// matching `delete_task`: the row stays in local storage so the sidebar can mark
+    /// it rather than simply dropping it, and the next sync removes it for good.
+    ///
+    /// # Arguments
+    /// * `label_uuid` - The local UUID of the label to delete
+    ///
+    /// # Errors
+    /// Returns an error if the backend call fails or local storage update fails
     pub async fn delete_label(&self, label_uuid: &Uuid) -> Result<()> {
         // Look up the label's remote_id for backend call
         let remote_id = self.get_label_remote_id(label_uuid).await?;
@@ -97,7 +113,289 @@ impl SyncService {
         // Delete label via backend
         self.get_backend().await?.delete_label(&remote_id).await?;
 
-        // Note: Local storage deletion will be handled by the next sync
+        // Then mark as deleted in local storage (soft deletion)
+        let storage = self.storage.lock().await;
+
+        if let Some(label) = LabelRepository::get_by_id(&storage.conn, label_uuid).await? {
+            let mut active_model: label::ActiveModel = label.into_active_model();
+            active_model.is_deleted = ActiveValue::Set(true);
+            LabelRepository::update(&storage.conn, active_model).await?;
+        }
+
         Ok(())
+    }
+
+    /// Restore a soft-deleted label via the remote backend and locally.
+    ///
+    /// Unlike `restore_task`, which recreates the task under a fresh UUID, this updates
+    /// the existing row in place: `task_labels` cascades on a label's deletion, so
+    /// replacing the row would silently drop every task-label link, and the sidebar
+    /// selection is keyed on the label's UUID.
+    ///
+    /// # Errors
+    /// Returns an error if the label is not cached locally, is not actually deleted,
+    /// or the backend call fails.
+    pub async fn restore_label(&self, label_uuid: &Uuid) -> Result<()> {
+        let storage = self.storage.lock().await;
+        let label = LabelRepository::get_by_id(&storage.conn, label_uuid)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Label not found in local storage: {}", label_uuid))?;
+
+        if !label.is_deleted {
+            return Err(anyhow::anyhow!("Label {} is not deleted", label_uuid));
+        }
+
+        drop(storage); // Release the lock before the API call
+
+        // Recreate the label via backend; Todoist has no "undelete", so this is a new
+        // remote object with a new remote_id.
+        let label_args = crate::backend::CreateLabelArgs {
+            name: label.name.clone(),
+            is_favorite: Some(label.is_favorite),
+        };
+        let new_label = self.get_backend().await?.create_label(label_args).await?;
+
+        let storage = self.storage.lock().await;
+        let mut active_model: label::ActiveModel = label.into_active_model();
+        active_model.remote_id = ActiveValue::Set(new_label.remote_id);
+        active_model.name = ActiveValue::Set(new_label.name);
+        active_model.order_index = ActiveValue::Set(new_label.order_index);
+        active_model.is_favorite = ActiveValue::Set(new_label.is_favorite);
+        active_model.is_deleted = ActiveValue::Set(false);
+        LabelRepository::update(&storage.conn, active_model).await?;
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{
+        Backend, BackendError, BackendLabel, BackendProject, BackendSection, BackendTask, CreateLabelArgs,
+        CreateProjectArgs, CreateTaskArgs, UpdateLabelArgs, UpdateProjectArgs, UpdateTaskArgs,
+    };
+    use crate::entities::{backend, task, task_label};
+    use crate::storage::LocalStorage;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    /// A backend that reports a canned label back from `create_label` and panics on
+    /// everything else: `restore_label` recreates the label through this call.
+    struct FakeBackend {
+        reported: BackendLabel,
+    }
+
+    #[async_trait::async_trait]
+    impl Backend for FakeBackend {
+        async fn fetch_projects(&self) -> Result<Vec<BackendProject>, BackendError> {
+            unimplemented!()
+        }
+        async fn fetch_tasks(&self) -> Result<Vec<BackendTask>, BackendError> {
+            unimplemented!()
+        }
+        async fn fetch_labels(&self) -> Result<Vec<BackendLabel>, BackendError> {
+            unimplemented!()
+        }
+        async fn fetch_sections(&self) -> Result<Vec<BackendSection>, BackendError> {
+            unimplemented!()
+        }
+        async fn create_project(&self, _args: CreateProjectArgs) -> Result<BackendProject, BackendError> {
+            unimplemented!()
+        }
+        async fn update_project(
+            &self,
+            _remote_id: &str,
+            _args: UpdateProjectArgs,
+        ) -> Result<BackendProject, BackendError> {
+            unimplemented!()
+        }
+        async fn delete_project(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn create_task(&self, _args: CreateTaskArgs) -> Result<BackendTask, BackendError> {
+            unimplemented!()
+        }
+        async fn update_task(&self, _remote_id: &str, _args: UpdateTaskArgs) -> Result<BackendTask, BackendError> {
+            unimplemented!()
+        }
+        async fn move_task(&self, _remote_id: &str, _project_remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn delete_task(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn complete_task(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn reopen_task(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn create_label(&self, _args: CreateLabelArgs) -> Result<BackendLabel, BackendError> {
+            Ok(self.reported.clone())
+        }
+        async fn update_label(&self, _remote_id: &str, _args: UpdateLabelArgs) -> Result<BackendLabel, BackendError> {
+            unimplemented!()
+        }
+        async fn delete_label(&self, _remote_id: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    /// A sync service over a throwaway database, with a soft-deleted label already linked
+    /// to a task — `restore_label` must keep that link alive.
+    async fn test_service(
+        label_name: &str,
+        reported: BackendLabel,
+    ) -> (PathBuf, Arc<Mutex<LocalStorage>>, SyncService, Uuid, Uuid) {
+        let db_path = std::env::temp_dir().join(format!("terminalist-{label_name}-{}.db", Uuid::new_v4()));
+        let storage = LocalStorage::new_at(db_path.clone()).await.unwrap();
+
+        let backend_uuid = Uuid::new_v4();
+        let project_uuid = Uuid::new_v4();
+        let task_uuid = Uuid::new_v4();
+        let label_uuid = Uuid::new_v4();
+
+        backend::Entity::insert(backend::ActiveModel {
+            uuid: ActiveValue::Set(backend_uuid),
+            backend_type: ActiveValue::Set("test".to_string()),
+            name: ActiveValue::Set("Test".to_string()),
+            credentials: ActiveValue::Set("{}".to_string()),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        crate::entities::project::Entity::insert(crate::entities::project::ActiveModel {
+            uuid: ActiveValue::Set(project_uuid),
+            backend_uuid: ActiveValue::Set(backend_uuid),
+            remote_id: ActiveValue::Set("p1".to_string()),
+            name: ActiveValue::Set("Project".to_string()),
+            is_favorite: ActiveValue::Set(false),
+            is_inbox_project: ActiveValue::Set(false),
+            order_index: ActiveValue::Set(0),
+            parent_uuid: ActiveValue::Set(None),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        task::Entity::insert(task::ActiveModel {
+            uuid: ActiveValue::Set(task_uuid),
+            backend_uuid: ActiveValue::Set(backend_uuid),
+            remote_id: ActiveValue::Set("t1".to_string()),
+            content: ActiveValue::Set("Task".to_string()),
+            description: ActiveValue::Set(None),
+            project_uuid: ActiveValue::Set(project_uuid),
+            section_uuid: ActiveValue::Set(None),
+            parent_uuid: ActiveValue::Set(None),
+            priority: ActiveValue::Set(1),
+            order_index: ActiveValue::Set(0),
+            due_date: ActiveValue::Set(None),
+            due_datetime: ActiveValue::Set(None),
+            is_recurring: ActiveValue::Set(false),
+            deadline: ActiveValue::Set(None),
+            duration: ActiveValue::Set(None),
+            is_completed: ActiveValue::Set(false),
+            is_deleted: ActiveValue::Set(false),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        label::Entity::insert(label::ActiveModel {
+            uuid: ActiveValue::Set(label_uuid),
+            backend_uuid: ActiveValue::Set(backend_uuid),
+            remote_id: ActiveValue::Set("l1".to_string()),
+            name: ActiveValue::Set(label_name.to_string()),
+            order_index: ActiveValue::Set(0),
+            is_favorite: ActiveValue::Set(false),
+            is_deleted: ActiveValue::Set(true),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        task_label::Entity::insert(task_label::ActiveModel {
+            task_uuid: ActiveValue::Set(task_uuid),
+            label_uuid: ActiveValue::Set(label_uuid),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        let storage = Arc::new(Mutex::new(storage));
+        let service =
+            SyncService::new_for_test_with_backend(storage.clone(), backend_uuid, Box::new(FakeBackend { reported }))
+                .await;
+
+        (db_path, storage, service, label_uuid, task_uuid)
+    }
+
+    async fn teardown(db_path: PathBuf, storage: Arc<Mutex<LocalStorage>>) {
+        storage.lock().await.conn.clone().close().await.unwrap();
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    fn reported_label(remote_id: &str, name: &str) -> BackendLabel {
+        BackendLabel {
+            remote_id: remote_id.to_string(),
+            name: name.to_string(),
+            order_index: 0,
+            is_favorite: false,
+        }
+    }
+
+    /// Restoring a label keeps its UUID (the row is updated in place, not replaced), clears
+    /// `is_deleted`, and must not drop the `task_labels` link a replace-and-reinsert would
+    /// cascade away.
+    #[tokio::test]
+    async fn restore_label_keeps_its_uuid_and_task_link() {
+        let (db_path, storage, service, label_uuid, task_uuid) =
+            test_service("urgent", reported_label("l1-new", "urgent")).await;
+
+        service.restore_label(&label_uuid).await.unwrap();
+
+        let stored = LabelRepository::get_by_id(&storage.lock().await.conn, &label_uuid)
+            .await
+            .unwrap()
+            .expect("label still cached under the same uuid");
+        assert!(!stored.is_deleted, "restore must clear the deleted flag");
+        assert_eq!(stored.remote_id, "l1-new", "the new remote_id from the backend");
+
+        let links = task_label::Entity::find()
+            .filter(task_label::Column::TaskUuid.eq(task_uuid))
+            .all(&storage.lock().await.conn)
+            .await
+            .unwrap();
+        assert_eq!(links.len(), 1, "the task-label link must survive the restore");
+        assert_eq!(links[0].label_uuid, label_uuid);
+
+        teardown(db_path, storage).await;
+    }
+
+    /// Restoring a label that is not actually deleted is a caller error, not a silent no-op.
+    #[tokio::test]
+    async fn restore_label_rejects_a_label_that_is_not_deleted() {
+        let (db_path, storage, service, label_uuid, _task_uuid) =
+            test_service("urgent", reported_label("l1-new", "urgent")).await;
+
+        {
+            let conn = &storage.lock().await.conn;
+            let mut active_model: label::ActiveModel = LabelRepository::get_by_id(conn, &label_uuid)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
+            active_model.is_deleted = ActiveValue::Set(false);
+            LabelRepository::update(conn, active_model).await.unwrap();
+        }
+
+        let result = service.restore_label(&label_uuid).await;
+        assert!(result.is_err(), "restoring a live label must fail");
+
+        teardown(db_path, storage).await;
     }
 }

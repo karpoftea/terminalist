@@ -242,12 +242,18 @@ impl SyncService {
                 name: ActiveValue::Set(backend_label.name.clone()),
                 order_index: ActiveValue::Set(backend_label.order_index),
                 is_favorite: ActiveValue::Set(backend_label.is_favorite),
+                is_deleted: ActiveValue::Set(false),
             };
 
             let mut insert = label::Entity::insert(local_label);
             insert = insert.on_conflict(
                 OnConflict::columns([label::Column::BackendUuid, label::Column::RemoteId])
-                    .update_columns([label::Column::Name, label::Column::OrderIndex, label::Column::IsFavorite])
+                    .update_columns([
+                        label::Column::Name,
+                        label::Column::OrderIndex,
+                        label::Column::IsFavorite,
+                        label::Column::IsDeleted,
+                    ])
                     .to_owned(),
             );
             insert.exec(conn).await?;
@@ -490,7 +496,7 @@ impl SyncService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::{BackendProject, BackendSection, BackendTask};
+    use crate::backend::{BackendLabel, BackendProject, BackendSection, BackendTask};
     use crate::entities::backend;
     use sea_orm::{EntityTrait, Set};
     use std::path::PathBuf;
@@ -532,6 +538,15 @@ mod tests {
             is_inbox: false,
             order_index,
             parent_remote_id: None,
+        }
+    }
+
+    fn label(remote_id: &str, order_index: i32) -> BackendLabel {
+        BackendLabel {
+            remote_id: remote_id.to_string(),
+            name: format!("Label {remote_id}"),
+            order_index,
+            is_favorite: false,
         }
     }
 
@@ -713,6 +728,45 @@ mod tests {
 
             let sections = SectionRepository::get_all(&storage.conn).await.unwrap();
             assert_eq!(sections.len(), 1);
+        }
+
+        teardown(db_path, storage).await;
+    }
+
+    /// A label the sidebar soft-deleted comes back live once a snapshot shows the remote
+    /// still has it: `delete_label` only hard-deletes remotely, so a label recreated with
+    /// the same remote_id (restored from another client, say) must lose its local mark.
+    #[tokio::test]
+    async fn snapshot_clears_a_soft_deleted_labels_flag() {
+        let (db_path, storage, service) = test_service("label-undelete").await;
+        let backend_uuid = service.backend_uuid;
+
+        {
+            let storage = storage.lock().await;
+            service
+                .store_snapshot(&storage, &[], &[label("urgent", 1)], &[], &[])
+                .await
+                .unwrap();
+
+            let cached = LabelRepository::get_by_remote_id(&storage.conn, &backend_uuid, "urgent")
+                .await
+                .unwrap()
+                .expect("label cached");
+            let mut active_model: label::ActiveModel = cached.into();
+            active_model.is_deleted = ActiveValue::Set(true);
+            LabelRepository::update(&storage.conn, active_model).await.unwrap();
+
+            service
+                .store_snapshot(&storage, &[], &[label("urgent", 1)], &[], &[])
+                .await
+                .unwrap();
+
+            let labels = LabelRepository::get_all(&storage.conn).await.unwrap();
+            assert_eq!(labels.len(), 1);
+            assert!(
+                !labels[0].is_deleted,
+                "a label the remote still returns must come back live"
+            );
         }
 
         teardown(db_path, storage).await;

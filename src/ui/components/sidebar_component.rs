@@ -765,6 +765,13 @@ impl Component for SidebarComponent {
                         item_uuid: project.uuid,
                     })
                 }
+                Selected::Label(label) if label.is_deleted => {
+                    info!(
+                        "Sidebar key: 'd' - restoring label '{}' (ID: {})",
+                        label.name, label.uuid
+                    );
+                    Action::RestoreLabel(label.uuid)
+                }
                 Selected::Label(label) => {
                     info!(
                         "Sidebar key: 'd' - deleting label '{}' (ID: {})",
@@ -893,6 +900,7 @@ mod tests {
             name: name.to_string(),
             order_index: 0,
             is_favorite: false,
+            is_deleted: false,
         }
     }
 

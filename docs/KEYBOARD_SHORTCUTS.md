@@ -47,7 +47,7 @@ Act with the sidebar focused:
 
 - **`a`** On the Projects (or Labels) group header: create a new project (or label); anywhere else, create a new project
 - **`e`** Edit the project or label under the sidebar cursor
-- **`d`** Delete the project or label under the sidebar cursor (with confirmation)
+- **`d`** Delete the project or label under the sidebar cursor (with confirmation). A deleted label is restored instead.
 
 The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions without moving focus.
 

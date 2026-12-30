@@ -88,6 +88,7 @@ pub enum Operation {
         name: String,
     },
     DeleteLabel(Uuid),
+    RestoreLabel(Uuid),
 }
 
 impl Operation {
@@ -119,6 +120,7 @@ impl Operation {
             Operation::CreateLabel { name } => format!("Create label: {name}"),
             Operation::EditLabel { label, .. } => format!("Edit label: {label}"),
             Operation::DeleteLabel(label) => format!("Delete label: {label}"),
+            Operation::RestoreLabel(label) => format!("Restore label: {label}"),
         }
     }
 
@@ -213,6 +215,10 @@ impl Operation {
             Operation::DeleteLabel(label) => match sync.delete_label(&label).await {
                 Ok(()) => done(SUCCESS_LABEL_DELETED, label),
                 Err(e) => failed(ERROR_LABEL_DELETE_FAILED, e),
+            },
+            Operation::RestoreLabel(label) => match sync.restore_label(&label).await {
+                Ok(()) => done(SUCCESS_LABEL_RESTORED, label),
+                Err(e) => failed(ERROR_LABEL_RESTORE_FAILED, e),
             },
         }
     }

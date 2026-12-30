@@ -26,6 +26,7 @@ pub const SUCCESS_PROJECT_UPDATED: &str = "✅ Project updated";
 pub const SUCCESS_LABEL_CREATED: &str = "✅ Label created";
 pub const SUCCESS_LABEL_DELETED: &str = "✅ Label deleted";
 pub const SUCCESS_LABEL_UPDATED: &str = "✅ Label updated";
+pub const SUCCESS_LABEL_RESTORED: &str = "✅ Label restored";
 pub const SUCCESS_TASK_PRIORITY_UPDATED: &str = "✅ Task priority updated to P";
 pub const SUCCESS_TASK_RESTORED: &str = "✅ Task restored";
 pub const SUCCESS_SYNC_COMPLETED: &str = "✅ Synced";
@@ -44,6 +45,7 @@ pub const ERROR_PROJECT_UPDATE_FAILED: &str = "❌ Failed to update project";
 pub const ERROR_LABEL_CREATE_FAILED: &str = "❌ Failed to create label";
 pub const ERROR_LABEL_DELETE_FAILED: &str = "❌ Failed to delete label";
 pub const ERROR_LABEL_UPDATE_FAILED: &str = "❌ Failed to update label";
+pub const ERROR_LABEL_RESTORE_FAILED: &str = "❌ Failed to restore label";
 pub const ERROR_TASK_RESTORE_FAILED: &str = "❌ Failed to restore task";
 pub const ERROR_CLIPBOARD_COPY_FAILED: &str = "❌ Failed to copy to clipboard";
 

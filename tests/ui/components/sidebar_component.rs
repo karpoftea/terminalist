@@ -34,6 +34,7 @@ fn label_model(name: &str) -> label::Model {
         name: name.to_string(),
         order_index: 0,
         is_favorite: false,
+        is_deleted: false,
     }
 }
 
@@ -553,6 +554,57 @@ fn only_the_row_under_the_cursor_is_highlighted() {
         frame.buffer[(5, upcoming_row)].fg,
         Color::White,
         "the active view's row is not highlighted while the cursor rests elsewhere"
+    );
+}
+
+/// A deleted label renders the same way a deleted task does: the `✗` icon
+/// replaces the `◉` icon, in the danger color, and the name is struck through.
+/// 'd' on it restores the label instead of asking for confirmation again.
+#[test]
+fn deleted_label_renders_the_cross_and_restores_on_d() {
+    let mut urgent = label_model("urgent");
+    urgent.is_deleted = true;
+
+    let mut sidebar = SidebarComponent::new();
+    sidebar.set_focused(true);
+    sidebar.update_data(Vec::new(), vec![urgent.clone()]);
+    sidebar.update(Action::NavigateToSidebar(SidebarSelection::Label(urgent.uuid)));
+
+    let backend = TestBackend::new(40, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let frame = terminal
+        .draw(|f| {
+            let area = f.area();
+            sidebar.render(f, area);
+        })
+        .unwrap();
+
+    // Rows: 3 views, Labels header (expanded), the label. A label sits one
+    // indent level in, so its icon is in column 5 (border, 2-column indent,
+    // fold slot) and its name starts in column 7.
+    let label_row = 5;
+    assert_eq!(
+        frame.buffer[(5, label_row)].symbol(),
+        "✗",
+        "the cross icon replaces the label icon"
+    );
+    assert_eq!(
+        frame.buffer[(5, label_row)].fg,
+        Color::Red,
+        "the cross is in the danger color"
+    );
+    assert_eq!(
+        frame.buffer[(7, label_row)].fg,
+        Color::Red,
+        "the name is in the danger color too"
+    );
+
+    // 'd' on an already-deleted label restores it rather than confirming a
+    // delete it has already gone through.
+    let action = sidebar.handle_key_events(plain(KeyCode::Char('d')));
+    assert!(
+        matches!(action, Action::RestoreLabel(uuid) if uuid == urgent.uuid),
+        "expected 'd' on a deleted label to restore it, got {action:?}"
     );
 }
 

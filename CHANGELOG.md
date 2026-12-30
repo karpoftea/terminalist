@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Task creation in the Inbox failed** - Creating a task with "None (Inbox)" selected no longer sends an empty `project_id` to Todoist; the task lands in the Inbox as intended.
 - **Sidebar arrow keys skipped group headers** - `j`/`k` and `↓`/`↑` now stop on the Labels and Projects group headers exactly like `J`/`K`, instead of skipping past them. `←`/`→` fold and unfold the group or folder under the sidebar cursor, like `H`/`L`, while the sidebar has focus.
+- **Deleting a label didn't mark it as deleted** - `d` on a label now marks it immediately, matching task deletion: the `◉` icon turns into a `✗` and the name is struck through in the danger color, instead of the row looking unchanged until the next sync quietly dropped it. `d` on an already-deleted label restores it, same as a deleted task.
 
 ### Changed
 - **Sidebar navigation** - `j`/`k` and `↓`/`↑` navigate the focused panel, exactly like the task list, and the sidebar gains `PageUp`/`PageDown` and `Home`/`End`. `Shift+↓`/`Shift+↑` are gone.

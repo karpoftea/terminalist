@@ -6,7 +6,7 @@
 //! the top, their labels and projects one level in, subprojects one level deeper.
 
 use crate::entities::{label, project};
-use crate::icons::{INBOX, LABEL, PROJECT_FAVORITE, PROJECT_REGULAR, TODAY, TOMORROW, UPCOMING};
+use crate::icons::{INBOX, LABEL, PROJECT_FAVORITE, PROJECT_REGULAR, TASK_DELETED, TODAY, TOMORROW, UPCOMING};
 use crate::theme::Theme;
 use crate::ui::core::SidebarSelection;
 use ratatui::{
@@ -138,14 +138,29 @@ impl SidebarItem for SidebarItemType {
                 ]))
             }
 
-            SidebarItemType::Label { label, .. } => {
+            SidebarItemType::Label { label } => {
                 // Labels live inside the Labels group: one indent level below
                 // the header, like top-level projects below theirs.
+                //
+                // A deleted label wins over the selection highlight, exactly
+                // like a deleted task: the `✗` replaces the `◉` icon and the
+                // name is struck through in the danger color.
+                let (icon, icon_style, name_style) = if label.is_deleted {
+                    let danger_style = Style::default().fg(theme.danger);
+                    (
+                        TASK_DELETED,
+                        danger_style,
+                        danger_style.add_modifier(Modifier::CROSSED_OUT),
+                    )
+                } else {
+                    (LABEL, style, style)
+                };
+
                 ListItem::new(Line::from(vec![
                     Span::raw(" ".repeat(INDENT_WIDTH)),
                     Span::raw(" ".repeat(FOLD_SLOT_WIDTH)),
-                    Span::styled(format!("{LABEL} "), style),
-                    Span::styled(label.name.clone(), style),
+                    Span::styled(format!("{icon} "), icon_style),
+                    Span::styled(label.name.clone(), name_style),
                 ]))
             }
         }

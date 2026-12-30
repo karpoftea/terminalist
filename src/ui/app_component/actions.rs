@@ -263,6 +263,11 @@ impl AppComponent {
                 self.spawn(Operation::DeleteLabel(label));
                 Action::None
             }
+            Action::RestoreLabel(label) => {
+                info!("Label: Restoring {}", self.describe_label(label));
+                self.spawn(Operation::RestoreLabel(label));
+                Action::None
+            }
             Action::CreateLabel { name } => {
                 info!("Label: Creating '{}'", name);
                 self.spawn(Operation::CreateLabel { name });
