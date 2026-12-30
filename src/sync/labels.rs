@@ -31,6 +31,7 @@ impl SyncService {
         let label_args = crate::backend::CreateLabelArgs {
             name: name.to_string(),
             is_favorite: None,
+            order_index: None, // appended at the end, like Todoist's own default
         };
         let api_label = self.get_backend().await?.create_label(label_args).await?;
 
@@ -148,18 +149,24 @@ impl SyncService {
         drop(storage); // Release the lock before the API call
 
         // Recreate the label via backend; Todoist has no "undelete", so this is a new
-        // remote object with a new remote_id.
+        // remote object with a new remote_id. Ask for the position it used to occupy:
+        // otherwise Todoist appends it at the end, which would slide it to the bottom
+        // of the sidebar until the next sync (if even then — the remote order is what
+        // the next sync reconciles against).
         let label_args = crate::backend::CreateLabelArgs {
             name: label.name.clone(),
             is_favorite: Some(label.is_favorite),
+            order_index: Some(label.order_index),
         };
         let new_label = self.get_backend().await?.create_label(label_args).await?;
 
         let storage = self.storage.lock().await;
+        // Keep the cached order_index rather than whatever the backend reports: Todoist's
+        // response can renumber neighbours in ways the cache never sees, so trusting it
+        // here would defeat the whole point of asking for the old slot above.
         let mut active_model: label::ActiveModel = label.into_active_model();
         active_model.remote_id = ActiveValue::Set(new_label.remote_id);
         active_model.name = ActiveValue::Set(new_label.name);
-        active_model.order_index = ActiveValue::Set(new_label.order_index);
         active_model.is_favorite = ActiveValue::Set(new_label.is_favorite);
         active_model.is_deleted = ActiveValue::Set(false);
         LabelRepository::update(&storage.conn, active_model).await?;
@@ -183,9 +190,12 @@ mod tests {
     use tokio::sync::Mutex;
 
     /// A backend that reports a canned label back from `create_label` and panics on
-    /// everything else: `restore_label` recreates the label through this call.
+    /// everything else: `restore_label` recreates the label through this call. The args
+    /// it was called with land in `received_create_label_args`, shared with the test so
+    /// it can check what position was requested.
     struct FakeBackend {
         reported: BackendLabel,
+        received_create_label_args: Arc<std::sync::Mutex<Option<CreateLabelArgs>>>,
     }
 
     #[async_trait::async_trait]
@@ -233,7 +243,8 @@ mod tests {
         async fn reopen_task(&self, _remote_id: &str) -> Result<(), BackendError> {
             unimplemented!()
         }
-        async fn create_label(&self, _args: CreateLabelArgs) -> Result<BackendLabel, BackendError> {
+        async fn create_label(&self, args: CreateLabelArgs) -> Result<BackendLabel, BackendError> {
+            *self.received_create_label_args.lock().unwrap() = Some(args.clone());
             Ok(self.reported.clone())
         }
         async fn update_label(&self, _remote_id: &str, _args: UpdateLabelArgs) -> Result<BackendLabel, BackendError> {
@@ -245,11 +256,21 @@ mod tests {
     }
 
     /// A sync service over a throwaway database, with a soft-deleted label already linked
-    /// to a task — `restore_label` must keep that link alive.
+    /// to a task — `restore_label` must keep that link alive. The label is cached at
+    /// `cached_order_index`, which a test can set apart from `reported`'s to tell a
+    /// position the restore kept from one the backend merely echoed back.
     async fn test_service(
         label_name: &str,
+        cached_order_index: i32,
         reported: BackendLabel,
-    ) -> (PathBuf, Arc<Mutex<LocalStorage>>, SyncService, Uuid, Uuid) {
+    ) -> (
+        PathBuf,
+        Arc<Mutex<LocalStorage>>,
+        SyncService,
+        Uuid,
+        Uuid,
+        Arc<std::sync::Mutex<Option<CreateLabelArgs>>>,
+    ) {
         let db_path = std::env::temp_dir().join(format!("terminalist-{label_name}-{}.db", Uuid::new_v4()));
         let storage = LocalStorage::new_at(db_path.clone()).await.unwrap();
 
@@ -310,7 +331,7 @@ mod tests {
             backend_uuid: ActiveValue::Set(backend_uuid),
             remote_id: ActiveValue::Set("l1".to_string()),
             name: ActiveValue::Set(label_name.to_string()),
-            order_index: ActiveValue::Set(0),
+            order_index: ActiveValue::Set(cached_order_index),
             is_favorite: ActiveValue::Set(false),
             is_deleted: ActiveValue::Set(true),
         })
@@ -327,11 +348,25 @@ mod tests {
         .unwrap();
 
         let storage = Arc::new(Mutex::new(storage));
-        let service =
-            SyncService::new_for_test_with_backend(storage.clone(), backend_uuid, Box::new(FakeBackend { reported }))
-                .await;
+        let received_create_label_args = Arc::new(std::sync::Mutex::new(None));
+        let service = SyncService::new_for_test_with_backend(
+            storage.clone(),
+            backend_uuid,
+            Box::new(FakeBackend {
+                reported,
+                received_create_label_args: received_create_label_args.clone(),
+            }),
+        )
+        .await;
 
-        (db_path, storage, service, label_uuid, task_uuid)
+        (
+            db_path,
+            storage,
+            service,
+            label_uuid,
+            task_uuid,
+            received_create_label_args,
+        )
     }
 
     async fn teardown(db_path: PathBuf, storage: Arc<Mutex<LocalStorage>>) {
@@ -339,11 +374,11 @@ mod tests {
         let _ = std::fs::remove_file(db_path);
     }
 
-    fn reported_label(remote_id: &str, name: &str) -> BackendLabel {
+    fn reported_label(remote_id: &str, name: &str, order_index: i32) -> BackendLabel {
         BackendLabel {
             remote_id: remote_id.to_string(),
             name: name.to_string(),
-            order_index: 0,
+            order_index,
             is_favorite: false,
         }
     }
@@ -353,8 +388,8 @@ mod tests {
     /// cascade away.
     #[tokio::test]
     async fn restore_label_keeps_its_uuid_and_task_link() {
-        let (db_path, storage, service, label_uuid, task_uuid) =
-            test_service("urgent", reported_label("l1-new", "urgent")).await;
+        let (db_path, storage, service, label_uuid, task_uuid, _received) =
+            test_service("urgent", 3, reported_label("l1-new", "urgent", 3)).await;
 
         service.restore_label(&label_uuid).await.unwrap();
 
@@ -379,8 +414,8 @@ mod tests {
     /// Restoring a label that is not actually deleted is a caller error, not a silent no-op.
     #[tokio::test]
     async fn restore_label_rejects_a_label_that_is_not_deleted() {
-        let (db_path, storage, service, label_uuid, _task_uuid) =
-            test_service("urgent", reported_label("l1-new", "urgent")).await;
+        let (db_path, storage, service, label_uuid, _task_uuid, _received) =
+            test_service("urgent", 0, reported_label("l1-new", "urgent", 0)).await;
 
         {
             let conn = &storage.lock().await.conn;
@@ -395,6 +430,37 @@ mod tests {
 
         let result = service.restore_label(&label_uuid).await;
         assert!(result.is_err(), "restoring a live label must fail");
+
+        teardown(db_path, storage).await;
+    }
+
+    /// Restoring a label keeps the position it used to occupy: it asks the backend to
+    /// recreate it at the cached `order_index`, and does not let the backend's response
+    /// (which may report a different slot, e.g. "appended at the end") overwrite it.
+    #[tokio::test]
+    async fn restore_label_keeps_its_cached_position() {
+        // The backend reports a different order_index than the one cached locally,
+        // simulating Todoist appending the recreated label at the end of the list.
+        let (db_path, storage, service, label_uuid, _task_uuid, received) =
+            test_service("urgent", 3, reported_label("l1-new", "urgent", 99)).await;
+
+        service.restore_label(&label_uuid).await.unwrap();
+
+        let requested_order = received.lock().unwrap().as_ref().expect("create_label was called").order_index;
+        assert_eq!(
+            requested_order,
+            Some(3),
+            "restore must ask the backend for the label's old position"
+        );
+
+        let stored = LabelRepository::get_by_id(&storage.lock().await.conn, &label_uuid)
+            .await
+            .unwrap()
+            .expect("label still cached");
+        assert_eq!(
+            stored.order_index, 3,
+            "the cached position must survive even though the backend reported a different one"
+        );
 
         teardown(db_path, storage).await;
     }

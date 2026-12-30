@@ -294,8 +294,8 @@ impl Backend for TodoistBackend {
         let todoist_args = todoist_api::CreateLabelArgs {
             name: args.name,
             color: None,
+            order: args.order_index,
             is_favorite: args.is_favorite,
-            ..Default::default()
         };
 
         let label = self.wrapper.create_label(&todoist_args).await.map_err(map_err)?;

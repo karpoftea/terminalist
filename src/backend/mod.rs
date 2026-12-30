@@ -110,6 +110,9 @@ pub struct CreateTaskArgs {
 pub struct CreateLabelArgs {
     pub name: String,
     pub is_favorite: Option<bool>,
+    /// Position among the user's labels. `None` appends at the end, same as Todoist's
+    /// default; set to restore a soft-deleted label at the spot it used to occupy.
+    pub order_index: Option<i32>,
 }
 
 /// Arguments for updating a project.
