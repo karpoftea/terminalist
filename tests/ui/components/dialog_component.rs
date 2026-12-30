@@ -416,10 +416,12 @@ fn test_project_creation_parent_selector_offers_nested_projects() {
     );
 }
 
-/// Tab must cycle through every project as a parent candidate, including ones that
+/// The parent selector must offer every project as a candidate, including ones that
 /// themselves have a parent, and selecting one on Enter must create with that parent.
+/// Tab reaches the selector (it doesn't cycle options by itself, that's ←/→'s job);
+/// the regression this guards is a nested project being unreachable as a parent.
 #[test]
-fn test_project_creation_tab_cycles_through_nested_parent_candidates() {
+fn test_project_creation_arrows_cycle_through_nested_parent_candidates() {
     let root = project_model(Uuid::new_v4(), "Test", false);
     let child = nested_project_model(Uuid::new_v4(), "Test Sub 1", root.uuid);
     let projects = vec![root.clone(), child.clone()];
@@ -433,7 +435,8 @@ fn test_project_creation_tab_cycles_through_nested_parent_candidates() {
     }
 
     press(&mut dialog, KeyCode::Tab);
-    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Right);
     match press(&mut dialog, KeyCode::Enter) {
         Action::CreateProject { parent_uuid, .. } => assert_eq!(parent_uuid, Some(child.uuid)),
         other => panic!("expected CreateProject, got {other:?}"),
