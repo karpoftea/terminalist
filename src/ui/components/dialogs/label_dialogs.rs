@@ -33,7 +33,8 @@ pub fn render_label_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Label Name", theme);
+    // The only field in this dialog's cycle, so it always has focus.
+    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Label Name", true, theme);
 
     // Instructions based on mode
     let action = if is_editing {

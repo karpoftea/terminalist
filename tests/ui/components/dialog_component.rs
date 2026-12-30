@@ -44,9 +44,11 @@ fn editing_dialog(projects: &[project::Model], task_uuid: Uuid) -> DialogCompone
     dialog
 }
 
-/// Tab must cycle the edit dialog through every project, inbox included, and wrap around.
+/// Tab moves the focus to the project selector without touching the selection; once
+/// there, ←/→ must cycle the edit dialog through every project, inbox included, and
+/// wrap around in both directions.
 #[test]
-fn test_task_edit_tab_cycles_projects() {
+fn test_task_edit_arrows_cycle_projects_once_tab_reaches_the_selector() {
     let inbox = project_model(Uuid::new_v4(), "Inbox", true);
     let work = project_model(Uuid::new_v4(), "Work", false);
     let home = project_model(Uuid::new_v4(), "Home", false);
@@ -55,17 +57,26 @@ fn test_task_edit_tab_cycles_projects() {
     let mut dialog = editing_dialog(&projects, Uuid::new_v4());
     assert_eq!(dialog.selected_task_project_uuid, Some(inbox.uuid));
 
-    press(&mut dialog, KeyCode::Tab);
-    assert_eq!(dialog.selected_task_project_uuid, Some(work.uuid));
-
-    press(&mut dialog, KeyCode::Tab);
-    assert_eq!(dialog.selected_task_project_uuid, Some(home.uuid));
-
+    // Tab alone just moves focus; the selection is untouched until ←/→.
     press(&mut dialog, KeyCode::Tab);
     assert_eq!(dialog.selected_task_project_uuid, Some(inbox.uuid));
+
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_task_project_uuid, Some(work.uuid));
+
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_task_project_uuid, Some(home.uuid));
+
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_task_project_uuid, Some(inbox.uuid));
+
+    // ← wraps the other way.
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.selected_task_project_uuid, Some(home.uuid));
 }
 
-/// Saving after Tab asks for the move; saving without Tab does not.
+/// Saving after stepping the selector asks for the move; saving without touching it
+/// does not, even if Tab moved the focus there and back.
 #[test]
 fn test_task_edit_submits_move_only_when_project_changed() {
     let inbox = project_model(Uuid::new_v4(), "Inbox", true);
@@ -74,6 +85,8 @@ fn test_task_edit_submits_move_only_when_project_changed() {
     let task_uuid = Uuid::new_v4();
 
     let mut untouched = editing_dialog(&projects, task_uuid);
+    press(&mut untouched, KeyCode::Tab);
+    press(&mut untouched, KeyCode::BackTab);
     match press(&mut untouched, KeyCode::Enter) {
         Action::EditTask { move_to_project, .. } => assert_eq!(move_to_project, None),
         other => panic!("expected EditTask, got {other:?}"),
@@ -81,10 +94,116 @@ fn test_task_edit_submits_move_only_when_project_changed() {
 
     let mut moved = editing_dialog(&projects, task_uuid);
     press(&mut moved, KeyCode::Tab);
+    press(&mut moved, KeyCode::Right);
     match press(&mut moved, KeyCode::Enter) {
         Action::EditTask { move_to_project, .. } => assert_eq!(move_to_project, Some(work.uuid)),
         other => panic!("expected EditTask, got {other:?}"),
     }
+}
+
+/// Tab cycles the focus forward through every field the dialog has, and Shift+Tab
+/// backward; both wrap around a 2-field dialog like task creation.
+#[test]
+fn test_tab_and_shift_tab_cycle_focus_through_every_field() {
+    let project_uuid = Uuid::new_v4();
+    let work = project_model(project_uuid, "Work", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    // Freshly opened: the text field has focus, so ←/→ move the text cursor rather
+    // than stepping the (unreachable) selector.
+    for ch in "ab".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.cursor_position, 1);
+
+    // Tab reaches the selector; ←/→ now step it instead of moving a text cursor.
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_task_project_uuid, Some(project_uuid));
+
+    // A second Tab wraps back to the text field, with the cursor where it was left (1).
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Char('c'));
+    assert_eq!(dialog.input_buffer, "acb");
+
+    // Shift+Tab from the text field wraps backward, straight to the selector.
+    press(&mut dialog, KeyCode::BackTab);
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.selected_task_project_uuid, None);
+}
+
+/// A single-field dialog (label creation) has nothing for Tab to move to, so it's a
+/// pure no-op: the field stays focused and text input keeps landing in the buffer.
+#[test]
+fn test_tab_is_a_no_op_in_a_single_field_dialog() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::LabelCreation));
+
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(dialog.input_buffer, "x");
+}
+
+/// In project creation, Tab reaches the parent selector and ←/→ step it through every
+/// root project plus the "none" slot, wrapping in both directions.
+#[test]
+fn test_project_creation_arrows_cycle_the_parent_selector() {
+    let alpha = project_model(Uuid::new_v4(), "Alpha", false);
+    let beta = project_model(Uuid::new_v4(), "Beta", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![alpha.clone(), beta.clone()], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+
+    assert_eq!(dialog.selected_parent_project_index, None);
+
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_parent_project_index, Some(0));
+
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_parent_project_index, Some(1));
+
+    // Past the last project it wraps to the "none" slot, then back to the first.
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.selected_parent_project_index, None);
+
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.selected_parent_project_index, Some(1));
+}
+
+/// The project selector only shows its ←/→ chevrons while it has focus; the text field
+/// never gets them, and the selector loses them again once focus moves away.
+#[test]
+fn test_selector_chevrons_only_show_while_focused() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    let lines = rendered_lines(&mut dialog);
+    assert!(
+        !lines.iter().any(|line| line.contains('◂') || line.contains('▸')),
+        "freshly opened dialog has no focused selector, so no chevrons: {lines:?}"
+    );
+
+    press(&mut dialog, KeyCode::Tab);
+    let lines = rendered_lines(&mut dialog);
+    assert!(
+        lines.iter().any(|line| line.contains('◂') && line.contains('▸')),
+        "selector has focus, so its value should be wrapped in chevrons: {lines:?}"
+    );
+
+    press(&mut dialog, KeyCode::Tab);
+    let lines = rendered_lines(&mut dialog);
+    assert!(
+        !lines.iter().any(|line| line.contains('◂') || line.contains('▸')),
+        "focus moved back to the text field, chevrons should be gone: {lines:?}"
+    );
 }
 
 /// Submitting the subtask dialog carries the parent and its project through untouched;

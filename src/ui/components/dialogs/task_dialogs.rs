@@ -17,6 +17,7 @@ pub fn render_task_dialog(
     task_projects: &[&project::Model],
     selected_project_index: Option<usize>,
     is_editing: bool,
+    content_focused: bool,
     theme: &Theme,
 ) {
     let title = if is_editing { "Edit Task" } else { "New Task" };
@@ -38,7 +39,8 @@ pub fn render_task_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Task Content", theme);
+    let input_paragraph =
+        common::create_input_paragraph(input_buffer, cursor_position, "Task Content", content_focused, theme);
 
     // Project selection field
     let project_name = match selected_project_index {
@@ -52,7 +54,8 @@ pub fn render_task_dialog(
         }
     };
 
-    let project_paragraph = common::create_selection_paragraph(project_name, "Project", theme);
+    let selector_focused = !content_focused;
+    let project_paragraph = common::create_selection_paragraph(project_name, "Project", selector_focused, theme);
 
     // Instructions based on mode
     let action = if is_editing {
@@ -61,14 +64,13 @@ pub fn render_task_dialog(
         ("Enter", theme.success, " Create Task")
     };
 
-    let instructions = [
-        action,
-        shortcuts::separator(theme),
-        shortcuts::tab_select(theme),
-        (" Project", theme.border_dim, ""),
-        shortcuts::separator(theme),
-        shortcuts::esc_cancel(theme),
-    ];
+    let mut instructions = vec![action, shortcuts::separator(theme), shortcuts::tab_field(theme)];
+    if selector_focused {
+        instructions.push(shortcuts::separator(theme));
+        instructions.push(shortcuts::arrows_select(theme));
+    }
+    instructions.push(shortcuts::separator(theme));
+    instructions.push(shortcuts::esc_cancel(theme));
     let instructions_paragraph = common::create_instructions_paragraph(&instructions, theme);
 
     // Render all components
@@ -77,15 +79,19 @@ pub fn render_task_dialog(
     f.render_widget(project_paragraph, chunks[1]);
     f.render_widget(instructions_paragraph, chunks[3]);
 
-    // Set terminal cursor position
-    f.set_cursor_position((chunks[0].x + 1 + cursor_position as u16, chunks[0].y + 1));
+    // The terminal cursor only makes sense inside the text field; the selection field
+    // has nothing to position a text cursor on.
+    if content_focused {
+        f.set_cursor_position((chunks[0].x + 1 + cursor_position as u16, chunks[0].y + 1));
+    }
 }
 
 /// Renders the subtask creation dialog.
 ///
 /// Shares its layout with `render_task_dialog`, but the second field shows the
 /// parent task's content read-only instead of a project selector: a subtask
-/// always lands in its parent's project, so there is nothing to pick with Tab.
+/// always lands in its parent's project, so there is nothing to pick, and the
+/// field is left out of the `Tab` cycle entirely — it never takes focus.
 pub fn render_subtask_dialog(
     f: &mut Frame,
     area: Rect,
@@ -111,8 +117,9 @@ pub fn render_subtask_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Subtask Content", theme);
-    let parent_paragraph = common::create_selection_paragraph(parent_content.to_string(), "Parent", theme);
+    // The only field in this dialog's cycle, so it always has focus.
+    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Subtask Content", true, theme);
+    let parent_paragraph = common::create_selection_paragraph(parent_content.to_string(), "Parent", false, theme);
 
     let instructions = [
         ("Enter", theme.success, " Create Subtask"),
