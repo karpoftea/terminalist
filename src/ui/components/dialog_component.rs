@@ -13,11 +13,17 @@ use crate::ui::core::{
     actions::{Action, DialogType},
     Component,
 };
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::{layout::Rect, widgets::ScrollbarState, Frame};
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{
+    layout::{Position, Rect},
+    widgets::ScrollbarState,
+    Frame,
+};
 use uuid::Uuid;
 
-use crate::ui::components::dialogs::{label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs};
+use crate::ui::components::dialogs::{
+    common::DialogHitAreas, label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs,
+};
 
 /// A field a multi-field dialog can put the keyboard focus on. `Tab`/`Shift+Tab` cycle
 /// through whichever of these the open dialog actually has; a dialog with a single field
@@ -67,6 +73,14 @@ pub struct DialogComponent {
     /// Which field `Tab`/`Shift+Tab`/text input currently target. Reset to `Text`
     /// whenever a dialog opens.
     focused_field: DialogField,
+    /// Where the open dialog's fields landed on screen, written every `render` call.
+    /// Unlike `SidebarComponent`/`TaskListComponent`, which recompute their area from
+    /// dimensions the caller already tracks, each dialog type lays its fields out
+    /// differently inside the modal; recording what `render` actually drew is simpler
+    /// than having `handle_mouse` duplicate that layout. Default until the first
+    /// render, so a click before then just misses every hit-test and falls through to
+    /// `Action::None`.
+    pub hit_areas: DialogHitAreas,
     // Scrolling support for long content dialogs
     pub scroll_offset: usize,
     pub scrollbar_state: ScrollbarState,
@@ -97,6 +111,7 @@ impl DialogComponent {
             selected_task_project_uuid: None, // No project selected initially (Inbox)
             task_project_touched: false,      // User hasn't stepped the project with ←/→ yet
             focused_field: DialogField::Text,
+            hit_areas: DialogHitAreas::default(),
             scroll_offset: 0,
             scrollbar_state: ScrollbarState::new(0),
             search_results: Vec::new(),
@@ -389,9 +404,9 @@ impl DialogComponent {
         scroll_behavior::scroll_to_bottom(&mut self.scroll_offset, &mut self.scrollbar_state);
     }
 
-    fn render_task_creation_dialog(&self, f: &mut Frame, area: Rect) {
+    fn render_task_creation_dialog(&mut self, f: &mut Frame, area: Rect) {
         let task_projects = self.get_task_projects();
-        task_dialogs::render_task_dialog(
+        self.hit_areas = task_dialogs::render_task_dialog(
             f,
             area,
             &self.input_buffer,
@@ -404,8 +419,8 @@ impl DialogComponent {
         );
     }
 
-    fn render_subtask_creation_dialog(&self, f: &mut Frame, area: Rect, parent_content: &str) {
-        task_dialogs::render_subtask_dialog(
+    fn render_subtask_creation_dialog(&mut self, f: &mut Frame, area: Rect, parent_content: &str) {
+        self.hit_areas = task_dialogs::render_subtask_dialog(
             f,
             area,
             &self.input_buffer,
@@ -421,9 +436,9 @@ impl DialogComponent {
             .and_then(|uuid| self.get_task_projects().iter().position(|p| p.uuid == uuid))
     }
 
-    fn render_project_creation_dialog(&self, f: &mut Frame, area: Rect) {
+    fn render_project_creation_dialog(&mut self, f: &mut Frame, area: Rect) {
         let parent_candidates = self.get_parent_candidates();
-        project_dialogs::render_project_creation_dialog(
+        self.hit_areas = project_dialogs::render_project_creation_dialog(
             f,
             area,
             &self.input_buffer,
@@ -435,12 +450,13 @@ impl DialogComponent {
         );
     }
 
-    fn render_project_edit_dialog(&self, f: &mut Frame, area: Rect) {
-        project_dialogs::render_project_edit_dialog(f, area, &self.input_buffer, self.cursor_position, &self.theme);
+    fn render_project_edit_dialog(&mut self, f: &mut Frame, area: Rect) {
+        self.hit_areas =
+            project_dialogs::render_project_edit_dialog(f, area, &self.input_buffer, self.cursor_position, &self.theme);
     }
 
-    fn render_label_creation_dialog(&self, f: &mut Frame, area: Rect) {
-        label_dialogs::render_label_dialog(
+    fn render_label_creation_dialog(&mut self, f: &mut Frame, area: Rect) {
+        self.hit_areas = label_dialogs::render_label_dialog(
             f,
             area,
             &self.input_buffer,
@@ -450,8 +466,8 @@ impl DialogComponent {
         );
     }
 
-    fn render_label_edit_dialog(&self, f: &mut Frame, area: Rect) {
-        label_dialogs::render_label_dialog(
+    fn render_label_edit_dialog(&mut self, f: &mut Frame, area: Rect) {
+        self.hit_areas = label_dialogs::render_label_dialog(
             f,
             area,
             &self.input_buffer,
@@ -461,14 +477,14 @@ impl DialogComponent {
         );
     }
 
-    fn render_task_edit_dialog(&self, f: &mut Frame, area: Rect) {
+    fn render_task_edit_dialog(&mut self, f: &mut Frame, area: Rect) {
         // Editing cycles through every project, inbox included
         let projects: Vec<&project::Model> = self.projects.iter().collect();
         let selected = self
             .selected_task_project_uuid
             .and_then(|uuid| projects.iter().position(|p| p.uuid == uuid));
 
-        task_dialogs::render_task_dialog(
+        self.hit_areas = task_dialogs::render_task_dialog(
             f,
             area,
             &self.input_buffer,
@@ -481,12 +497,12 @@ impl DialogComponent {
         );
     }
 
-    fn render_delete_confirmation_dialog(&self, f: &mut Frame, area: Rect, item_type: &str) {
-        system_dialogs::render_delete_confirmation_dialog(f, area, item_type, &self.theme);
+    fn render_delete_confirmation_dialog(&mut self, f: &mut Frame, area: Rect, item_type: &str) {
+        self.hit_areas = system_dialogs::render_delete_confirmation_dialog(f, area, item_type, &self.theme);
     }
 
     fn render_info_dialog(&mut self, f: &mut Frame, area: Rect, message: &str) {
-        system_dialogs::render_info_dialog(
+        self.hit_areas = system_dialogs::render_info_dialog(
             f,
             area,
             message,
@@ -497,7 +513,7 @@ impl DialogComponent {
     }
 
     fn render_error_dialog(&mut self, f: &mut Frame, area: Rect, message: &str) {
-        system_dialogs::render_error_dialog(
+        self.hit_areas = system_dialogs::render_error_dialog(
             f,
             area,
             message,
@@ -508,10 +524,11 @@ impl DialogComponent {
     }
 
     fn render_help_dialog(&mut self, f: &mut Frame, area: Rect) {
-        system_dialogs::render_help_dialog(f, area, self.scroll_offset, &mut self.scrollbar_state, &self.theme);
+        self.hit_areas =
+            system_dialogs::render_help_dialog(f, area, self.scroll_offset, &mut self.scrollbar_state, &self.theme);
     }
 
-    fn render_task_search_dialog(&self, f: &mut Frame, area: Rect) {
+    fn render_task_search_dialog(&mut self, f: &mut Frame, area: Rect) {
         use ratatui::{
             layout::{Constraint, Layout, Margin},
             style::Style,
@@ -607,10 +624,18 @@ impl DialogComponent {
 
         let results_list_widget = List::new(results_list).block(results_block);
         f.render_widget(results_list_widget, layout[1]);
+
+        self.hit_areas = DialogHitAreas {
+            outer: popup_area,
+            text: Some(layout[0]),
+            selector: None,
+            chevrons: None,
+        };
     }
 
     fn render_logs_dialog(&mut self, f: &mut Frame, area: Rect) {
-        system_dialogs::render_logs_dialog(f, area, self.scroll_offset, &mut self.scrollbar_state, &self.theme);
+        self.hit_areas =
+            system_dialogs::render_logs_dialog(f, area, self.scroll_offset, &mut self.scrollbar_state, &self.theme);
     }
 }
 
@@ -723,6 +748,63 @@ impl DialogComponent {
             }
             _ => {}
         }
+    }
+
+    /// Handle a mouse event. Unlike `SidebarComponent`/`TaskListComponent`, this takes
+    /// no `area`: `render` already recorded exactly where each field landed in
+    /// `hit_areas`, which a click is tested against directly. A click outside the
+    /// dialog (`hit_areas.outer`) falls through to `Action::None`, same as every other
+    /// miss here - there's nothing in the dialog's own state for it to do.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> Action {
+        let position = Position::new(mouse.column, mouse.row);
+        if !self.hit_areas.outer.contains(position) {
+            return Action::None;
+        }
+
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.handle_mouse_click(position),
+            // The wheel mirrors j/k; harmless on a dialog with nothing to scroll, since
+            // scroll_offset just sits unused without a scrollbar to show for it.
+            MouseEventKind::ScrollUp => {
+                self.scroll_up();
+                Action::None
+            }
+            MouseEventKind::ScrollDown => {
+                self.scroll_down();
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// A left click inside the dialog: step the selector if it already has focus and
+    /// the click landed on its content row, move the focus to whichever field was
+    /// clicked otherwise. Checked in that order, since the selector's `rect` in
+    /// `hit_areas` contains its content row too - a click meant to step it would
+    /// otherwise just re-focus a field that already has the focus.
+    fn handle_mouse_click(&mut self, position: Position) -> Action {
+        // Focused selector: clicking anywhere on its content row steps it, left of
+        // center for backward (the `◂` side) and right of center for forward (the `▸`
+        // side) - easier to hit than the single glyph column, and the glyphs already
+        // mark which side is which.
+        if let Some((row, left, right)) = self.hit_areas.chevrons {
+            if position.y == row {
+                let midpoint = left + (right.saturating_sub(left)) / 2;
+                self.step_selector(position.x <= midpoint);
+                return Action::None;
+            }
+        }
+
+        if self.hit_areas.selector.is_some_and(|rect| rect.contains(position)) {
+            self.focused_field = DialogField::Selector;
+            return Action::None;
+        }
+
+        if self.hit_areas.text.is_some_and(|rect| rect.contains(position)) {
+            self.focused_field = DialogField::Text;
+        }
+
+        Action::None
     }
 }
 

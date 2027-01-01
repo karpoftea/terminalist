@@ -1,5 +1,5 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{backend::TestBackend, Terminal};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{backend::TestBackend, layout::Rect, Terminal};
 use terminalist::entities::project;
 use terminalist::ui::components::DialogComponent;
 use terminalist::ui::core::{
@@ -441,4 +441,224 @@ fn test_project_creation_arrows_cycle_through_nested_parent_candidates() {
         Action::CreateProject { parent_uuid, .. } => assert_eq!(parent_uuid, Some(child.uuid)),
         other => panic!("expected CreateProject, got {other:?}"),
     }
+}
+
+/// Renders `dialog` on an 80x24 terminal, as `rendered_lines` does, but only for the
+/// side effect: populating `hit_areas` so a test can click against real coordinates
+/// instead of guessing the dialog's layout.
+fn render(dialog: &mut DialogComponent) {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| dialog.render(f, f.area())).unwrap();
+}
+
+/// A left click at an absolute (column, row), as if straight from crossterm.
+fn click(dialog: &mut DialogComponent, column: u16, row: u16) -> Action {
+    dialog.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+fn scroll(dialog: &mut DialogComponent, kind: MouseEventKind, column: u16, row: u16) -> Action {
+    dialog.handle_mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+/// The midpoint of a rect's content row, one row below its top border - the spot a
+/// real user would naturally click to hit a field without lining up on a border.
+fn field_center(rect: Rect) -> (u16, u16) {
+    (rect.x + rect.width / 2, rect.y + 1)
+}
+
+/// Clicking the project selector field (not yet focused) moves the focus there
+/// without changing the selection - same as Tab, just with a mouse.
+#[test]
+fn test_mouse_click_on_selector_field_moves_focus_without_stepping() {
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    render(&mut dialog);
+    let selector_rect = dialog.hit_areas.selector.expect("task creation has a selector");
+    let (column, row) = field_center(selector_rect);
+
+    assert!(matches!(click(&mut dialog, column, row), Action::None));
+    assert_eq!(
+        dialog.selected_task_project_uuid, None,
+        "the first click only focuses the selector, it must not step it"
+    );
+
+    // Now focused: the chevrons render, and the same spot can step it.
+    render(&mut dialog);
+    let lines = rendered_lines(&mut dialog);
+    assert!(
+        lines.iter().any(|line| line.contains('◂') && line.contains('▸')),
+        "clicking the selector must focus it, same as Tab: {lines:?}"
+    );
+}
+
+/// Once the selector has focus, clicking its content row steps it: left of its middle
+/// goes backward, right of its middle goes forward.
+#[test]
+fn test_mouse_click_on_focused_selector_steps_it() {
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let home = project_model(Uuid::new_v4(), "Home", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work.clone(), home.clone()], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Tab);
+
+    render(&mut dialog);
+    let (row, _, right) = dialog
+        .hit_areas
+        .chevrons
+        .expect("selector is focused, so its chevrons must be recorded");
+
+    // Right of the middle: step forward.
+    click(&mut dialog, right, row);
+    assert_eq!(dialog.selected_task_project_uuid, Some(work.uuid));
+
+    render(&mut dialog);
+    let (row, _, right) = dialog.hit_areas.chevrons.unwrap();
+    click(&mut dialog, right, row);
+    assert_eq!(dialog.selected_task_project_uuid, Some(home.uuid));
+
+    // Left of the middle: step backward.
+    render(&mut dialog);
+    let (row, left, _) = dialog.hit_areas.chevrons.unwrap();
+    click(&mut dialog, left, row);
+    assert_eq!(dialog.selected_task_project_uuid, Some(work.uuid));
+}
+
+/// Clicking the text field moves the focus back to it from the selector.
+#[test]
+fn test_mouse_click_on_text_field_moves_focus_there() {
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Tab);
+
+    render(&mut dialog);
+    let text_rect = dialog.hit_areas.text.expect("task creation has a text field");
+    let (column, row) = field_center(text_rect);
+    click(&mut dialog, column, row);
+
+    // Back on the text field: typing lands in the buffer, ←/→ move its cursor again
+    // rather than stepping the selector.
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(dialog.input_buffer, "x");
+}
+
+/// A click outside the dialog entirely (e.g. the sidebar or task list behind it) must
+/// not change anything: it's not this component's to handle.
+#[test]
+fn test_mouse_click_outside_the_dialog_is_ignored() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::LabelCreation));
+    render(&mut dialog);
+
+    assert!(matches!(click(&mut dialog, 0, 0), Action::None));
+    assert_eq!(dialog.input_buffer, "");
+}
+
+/// The scroll wheel scrolls the error dialog's message, same as `j`/`k`.
+#[test]
+fn test_mouse_wheel_scrolls_the_error_dialog() {
+    let long_message = (0..50).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::Error(long_message)));
+    render(&mut dialog);
+
+    let outer = dialog.hit_areas.outer;
+    assert_eq!(dialog.scroll_offset, 0);
+
+    scroll(&mut dialog, MouseEventKind::ScrollDown, outer.x + 1, outer.y + 1);
+    assert_eq!(dialog.scroll_offset, 1);
+
+    scroll(&mut dialog, MouseEventKind::ScrollUp, outer.x + 1, outer.y + 1);
+    assert_eq!(dialog.scroll_offset, 0);
+}
+
+/// The help dialog renders through a different path than the error/info dialogs
+/// (`render_help_dialog`, not `render_scrollable_message_dialog`) and gets the wheel
+/// for free the same way: scrolling through `hit_areas.outer` is dialog-agnostic.
+#[test]
+fn test_mouse_wheel_scrolls_the_help_dialog() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::Help));
+    render(&mut dialog);
+
+    let outer = dialog.hit_areas.outer;
+    assert_eq!(dialog.scroll_offset, 0);
+
+    scroll(&mut dialog, MouseEventKind::ScrollDown, outer.x + 1, outer.y + 1);
+    assert_eq!(dialog.scroll_offset, 1);
+}
+
+/// The parent selector in project creation is clickable the same way as the task
+/// dialog's project selector - this exercises the other `render_*` call site that
+/// returns chevron coordinates, not just `render_task_dialog`'s.
+#[test]
+fn test_mouse_click_on_project_creation_parent_selector_steps_it() {
+    let alpha = project_model(Uuid::new_v4(), "Alpha", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![alpha.clone()], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+    press(&mut dialog, KeyCode::Tab);
+
+    render(&mut dialog);
+    let (row, _, right) = dialog
+        .hit_areas
+        .chevrons
+        .expect("parent selector is focused, so its chevrons must be recorded");
+    click(&mut dialog, right, row);
+
+    assert_eq!(dialog.selected_parent_project_index, Some(0));
+}
+
+/// The subtask dialog's Parent field is read-only and never focused, so it has no
+/// selector to click - same as it has no chevrons to show and is left out of Tab.
+#[test]
+fn test_subtask_dialog_has_no_clickable_selector() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::SubtaskCreation {
+        parent_uuid: Uuid::new_v4(),
+        parent_content: "Buy milk".to_string(),
+        project_uuid: None,
+    }));
+    render(&mut dialog);
+
+    assert!(dialog.hit_areas.selector.is_none());
+    assert!(dialog.hit_areas.chevrons.is_none());
+}
+
+/// A dialog with a single field (label creation) still records that field's rect, so
+/// clicking it is a no-op rather than a dead spot: there's nowhere else the focus
+/// could go, but the click must not be swallowed as "outside the dialog".
+#[test]
+fn test_mouse_click_on_single_field_dialog_stays_on_its_only_field() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::LabelCreation));
+    render(&mut dialog);
+
+    let text_rect = dialog.hit_areas.text.expect("label creation has a text field");
+    let (column, row) = field_center(text_rect);
+    click(&mut dialog, column, row);
+
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(dialog.input_buffer, "x");
 }

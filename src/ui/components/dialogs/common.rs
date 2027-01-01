@@ -1,11 +1,53 @@
 use crate::icons::{SELECTOR_NEXT, SELECTOR_PREV};
 use crate::theme::Theme;
 use ratatui::{
-    layout::Alignment,
+    layout::{Alignment, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
+
+/// Where a dialog's fields rendered this frame, for mouse hit-testing. Every `render_*`
+/// function in the `dialogs` modules returns one, even a dialog with no selector (or no
+/// fields at all, like the help dialog): the irrelevant parts are left `None`, and
+/// `DialogComponent` always has exactly one of these to test a click or a scroll
+/// against, for whichever dialog happens to be open.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DialogHitAreas {
+    /// The whole modal's rect, as returned by `centered_rect*`. Used both to gate
+    /// wheel scrolling on the info/error/help/log dialogs (which have nothing more
+    /// specific to hit-test) and as a catch-all for "did this land on the dialog at
+    /// all".
+    pub outer: Rect,
+    /// The free-text field's rect, if the open dialog has one.
+    pub text: Option<Rect>,
+    /// The selector field's rect, if the open dialog has one (task/project creation,
+    /// task edit). A subtask dialog's read-only Parent field is deliberately left out,
+    /// same as it's left out of the `Tab` cycle: there's nothing a click there could do.
+    pub selector: Option<Rect>,
+    /// Row and the left/right glyph columns of the selector's `◂`/`▸` chevrons, only
+    /// while it has focus - the only time they're rendered at all, which makes "click
+    /// to focus, click again to step" fall out of the hit-test for free: an unfocused
+    /// selector has no chevron columns to match, so any click inside it just focuses it.
+    pub chevrons: Option<(u16, u16, u16)>,
+}
+
+/// Row and the left/right chevron columns for a selector field rendered by
+/// `create_selection_paragraph`, or `None` when `focused` is false - exactly when that
+/// function renders no chevrons to click. Must mirror its rendering: content starts one
+/// row and one column inside the field's border, and a focused value is wrapped
+/// `◂ {value} ▸`.
+pub fn selector_chevron_columns(field_rect: Rect, value: &str, focused: bool) -> Option<(u16, u16, u16)> {
+    if !focused {
+        return None;
+    }
+    let row = field_rect.y.saturating_add(1);
+    let left = field_rect.x.saturating_add(1);
+    // "◂ {value} ▸": the left glyph sits at `left`; a space, the value, another space
+    // and the right glyph follow.
+    let right = left.saturating_add(2).saturating_add(value.chars().count() as u16);
+    Some((row, left, right))
+}
 
 /// Creates a styled main dialog block
 pub fn create_dialog_block<'a>(title: &'a str, theme_color: Color) -> Block<'a> {

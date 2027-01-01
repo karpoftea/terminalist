@@ -1,4 +1,4 @@
-use super::common::{self, shortcuts};
+use super::common::{self, shortcuts, DialogHitAreas};
 use crate::entities::project;
 use crate::theme::Theme;
 use crate::ui::layout::LayoutManager;
@@ -19,7 +19,7 @@ pub fn render_task_dialog(
     is_editing: bool,
     content_focused: bool,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let title = if is_editing { "Edit Task" } else { "New Task" };
     let dialog_area = LayoutManager::centered_rect_lines(65, 12, area);
     f.render_widget(Clear, dialog_area);
@@ -55,7 +55,8 @@ pub fn render_task_dialog(
     };
 
     let selector_focused = !content_focused;
-    let project_paragraph = common::create_selection_paragraph(project_name, "Project", selector_focused, theme);
+    let project_paragraph =
+        common::create_selection_paragraph(project_name.clone(), "Project", selector_focused, theme);
 
     // Instructions based on mode
     let action = if is_editing {
@@ -84,6 +85,13 @@ pub fn render_task_dialog(
     if content_focused {
         f.set_cursor_position((chunks[0].x + 1 + cursor_position as u16, chunks[0].y + 1));
     }
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        selector: Some(chunks[1]),
+        chevrons: common::selector_chevron_columns(chunks[1], &project_name, selector_focused),
+    }
 }
 
 /// Renders the subtask creation dialog.
@@ -99,7 +107,7 @@ pub fn render_subtask_dialog(
     cursor_position: usize,
     parent_content: &str,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 12, area);
     f.render_widget(Clear, dialog_area);
 
@@ -134,4 +142,12 @@ pub fn render_subtask_dialog(
     f.render_widget(instructions_paragraph, chunks[3]);
 
     f.set_cursor_position((chunks[0].x + 1 + cursor_position as u16, chunks[0].y + 1));
+
+    // The Parent field is read-only and out of the Tab cycle; no selector to click.
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        selector: None,
+        chevrons: None,
+    }
 }

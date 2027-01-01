@@ -1,4 +1,4 @@
-use super::common::{self, shortcuts};
+use super::common::{self, shortcuts, DialogHitAreas};
 use crate::entities::project;
 use crate::theme::Theme;
 use crate::ui::layout::LayoutManager;
@@ -57,7 +57,7 @@ pub fn render_project_creation_dialog(
     selected_parent_index: Option<usize>,
     name_focused: bool,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 12, area);
     f.render_widget(Clear, dialog_area);
 
@@ -95,7 +95,7 @@ pub fn render_project_creation_dialog(
 
     let parent_focused = !name_focused;
     let parent_paragraph =
-        common::create_selection_paragraph(parent_project_name, "Parent Project", parent_focused, theme);
+        common::create_selection_paragraph(parent_project_name.clone(), "Parent Project", parent_focused, theme);
 
     let mut instructions = vec![
         ("Enter", theme.success, " Create Project"),
@@ -125,6 +125,13 @@ pub fn render_project_creation_dialog(
         let final_y = chunks[0].y.saturating_add(1);
         f.set_cursor_position((final_x, final_y));
     }
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        selector: Some(chunks[1]),
+        chevrons: common::selector_chevron_columns(chunks[1], &parent_project_name, parent_focused),
+    }
 }
 
 pub fn render_project_edit_dialog(
@@ -133,7 +140,7 @@ pub fn render_project_edit_dialog(
     input_buffer: &str,
     cursor_position: usize,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 9, area);
     f.render_widget(Clear, dialog_area);
 
@@ -172,6 +179,13 @@ pub fn render_project_edit_dialog(
     let final_x = base_x.saturating_add(cursor_u16);
     let final_y = chunks[0].y.saturating_add(1);
     f.set_cursor_position((final_x, final_y));
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        selector: None,
+        chevrons: None,
+    }
 }
 
 #[cfg(test)]

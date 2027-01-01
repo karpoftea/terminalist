@@ -72,6 +72,7 @@ The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions 
 - **`Left/Right`** With the text field focused, move the cursor in it. With a project selector focused (shown with `◂`/`▸` chevrons around its value), step through its options instead: the task's project in the task create and edit dialogs, or the parent project in the project creation dialog.
 - **`Backspace/Delete`** Edit the text field
 - **`y`** In the info and error dialogs, copy their message to the clipboard; `j/k` scrolls a long message and any other key closes them
+- **Mouse** Click a field to move the focus to it; click again on a focused selector's content row, left or right of its middle, to step it backward or forward. Scroll wheel scrolls a long message, same as `j/k`.
 
 ## Help Panel Scrolling
 

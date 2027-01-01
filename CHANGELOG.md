@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Create subtasks** - `s` on a task opens a dialog to create a subtask under it; the subtask inherits the parent's project (there is nothing to pick), and the parent auto-expands so the new subtask is visible immediately instead of hiding behind a collapsed chevron.
 - **Coverage gates** - `scripts/coverage.sh` reports project-wide and per-PR diff coverage, and fails with `--check` if either falls short (80% diff, 58% project floor, ratcheting up over time). Runs identically locally and in CI; see `docs/DEVELOPMENT.md#coverage`.
 - **Field navigation in dialogs** - `Tab`/`Shift+Tab` moves the keyboard focus between a dialog's fields (e.g. a task's content and its project); the focused field's border is highlighted. A dialog with a single field leaves `Tab` a no-op.
+- **Mouse support in dialogs** - Click a field to focus it; on a selector field that already has focus (its `◂`/`▸` chevrons are visible), click left or right of its middle to step it backward or forward, same as `←`/`→`. The scroll wheel scrolls the info, error, help and log dialogs, same as `j`/`k`.
 
 ### Changed
 - **`Tab` no longer cycles a dialog's project selector by itself** - it now moves the focus there instead; once a project selector (task content/edit, project creation) has focus, `←`/`→` step through its options, shown wrapped in `◂`/`▸` chevrons. Typing and `Left`/`Right` on the text field are unaffected.
