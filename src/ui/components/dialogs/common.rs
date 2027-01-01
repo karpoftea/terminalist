@@ -3,7 +3,7 @@ use crate::theme::Theme;
 use ratatui::{
     layout::{Alignment, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
@@ -84,13 +84,16 @@ pub fn create_input_paragraph<'a>(
         .style(Style::default().fg(theme.text))
 }
 
-/// Creates a multi-line input field block, used only by the Description field. Unlike
-/// `create_input_paragraph`, it scrolls vertically: `scroll` is the first visible source
-/// line (no word-wrap, so a source line is always one screen row - matching the cursor
-/// row/column math in `dialogs::description`, which would otherwise have to account for
-/// wrapped rather than typed lines).
+/// Creates a multi-line input field block, used only by the Description field.
+/// Unlike `create_input_paragraph`, it scrolls vertically: `scroll` is the first
+/// visible screen row. Takes already-wrapped `lines` rather than raw text - the
+/// Description field word-wraps via `dialogs::description::wrap_rows`, and the
+/// caller builds `lines` from that same wrapping so what's drawn here lines up
+/// exactly with where `dialogs::description` puts the cursor. No `Paragraph::wrap`
+/// here: a second, independent wrapping pass could disagree with the first on an
+/// edge case and draw the text one row off from the cursor.
 pub fn create_multiline_input_paragraph<'a>(
-    text: &'a str,
+    lines: Vec<Line<'a>>,
     field_title: &str,
     focused: bool,
     scroll: u16,
@@ -104,7 +107,7 @@ pub fn create_multiline_input_paragraph<'a>(
         .title_style(Style::default().fg(theme.text))
         .style(Style::default().fg(border_color));
 
-    Paragraph::new(text)
+    Paragraph::new(Text::from(lines))
         .block(block)
         .style(Style::default().fg(theme.text))
         .scroll((scroll, 0))

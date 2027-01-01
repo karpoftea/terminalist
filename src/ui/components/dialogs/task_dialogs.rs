@@ -5,15 +5,34 @@ use crate::theme::Theme;
 use crate::ui::layout::LayoutManager;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
+    text::Line,
     widgets::Clear,
     Frame,
 };
 
 /// Non-`Description` lines the task dialog's layout takes up, border included: the
-/// content field (3), the project field (3), a spacer and the instructions (1 each),
-/// plus the dialog's own border (2). Added to `description_height` to get the total
-/// `centered_rect_lines` height.
-const TASK_DIALOG_CHROME_LINES: u16 = 10;
+/// dialog's own border (2) plus its `.margin(1)` on each side (2), the content field
+/// (3), the project field (3), a spacer and the instructions (1 each), plus the
+/// Description field's own border (2). Added to `description_height` (the field's
+/// visible content lines) to get the total `centered_rect_lines` height.
+///
+/// Was `10` until a terminal render caught it undercounting by 4 (the `.margin(1)`
+/// and the Description field's own border weren't in the original tally), which left
+/// the layout's constraints asking for more lines than `centered_rect_lines` actually
+/// gave it - ratatui silently shrank every chunk to fit, and the Description field
+/// collapsed to a single line regardless of the configured height.
+const TASK_DIALOG_CHROME_LINES: u16 = 14;
+
+/// Shrinks the configured Description height to whatever the terminal can actually fit
+/// around the dialog's other chrome, floored at 1 so the field never disappears
+/// outright. Shrinking the field (rather than clamping the dialog's total height, as
+/// before) keeps the layout's constraints and the space `centered_rect_lines` actually
+/// gives them in agreement - the previous clamp-the-dialog approach left them fighting
+/// over space that wasn't there, which on a small terminal drew overlapping chunks.
+fn fit_description_height(requested: u16, area_height: u16) -> u16 {
+    let available = area_height.saturating_sub(TASK_DIALOG_CHROME_LINES);
+    requested.min(available).max(1)
+}
 
 /// Scrolls `*scroll` just enough to keep `cursor_row` inside a field `visible_lines`
 /// tall - the same clamp a text editor applies when the cursor moves past either edge
@@ -42,11 +61,23 @@ fn render_description_field(
     theme: &Theme,
 ) {
     let visible_lines = chunk.height.saturating_sub(2) as usize;
-    let (cursor_row, cursor_col) = description::row_col(description_buffer, description_cursor);
+    // Minus the border on each side - the same width the text is actually wrapped to
+    // and drawn within, so the cursor this produces can never land past it.
+    let width = chunk.width.saturating_sub(2) as usize;
+    let rows = description::wrap_rows(description_buffer, width);
+    let (cursor_row, cursor_col) = description::row_col_from(&rows, description_cursor);
     keep_cursor_row_visible(description_scroll, cursor_row, visible_lines);
 
+    let lines: Vec<Line> = rows
+        .iter()
+        .map(|row| {
+            let start = description::byte_pos(description_buffer, row.start);
+            let end = description::byte_pos(description_buffer, row.start + row.len);
+            Line::from(&description_buffer[start..end])
+        })
+        .collect();
     let paragraph = common::create_multiline_input_paragraph(
-        description_buffer,
+        lines,
         "Description",
         focused,
         u16::try_from(*description_scroll).unwrap_or(u16::MAX),
@@ -78,9 +109,10 @@ pub fn render_task_dialog(
     theme: &Theme,
 ) -> DialogHitAreas {
     let title = if is_editing { "Edit Task" } else { "New Task" };
-    // The dialog grows with the configured description height, clamped to the
-    // available area so it never tries to draw past the terminal's edges.
-    let total_height = (description_height + TASK_DIALOG_CHROME_LINES).min(area.height);
+    // The dialog grows with the configured description height, which itself shrinks
+    // first if the terminal is too small to fit it - see `fit_description_height`.
+    let description_height = fit_description_height(description_height, area.height);
+    let total_height = description_height + TASK_DIALOG_CHROME_LINES;
     let dialog_area = LayoutManager::centered_rect_lines(65, total_height, area);
     f.render_widget(Clear, dialog_area);
 
@@ -193,7 +225,8 @@ pub fn render_subtask_dialog(
     parent_content: &str,
     theme: &Theme,
 ) -> DialogHitAreas {
-    let total_height = (description_height + TASK_DIALOG_CHROME_LINES).min(area.height);
+    let description_height = fit_description_height(description_height, area.height);
+    let total_height = description_height + TASK_DIALOG_CHROME_LINES;
     let dialog_area = LayoutManager::centered_rect_lines(65, total_height, area);
     f.render_widget(Clear, dialog_area);
 

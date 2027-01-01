@@ -71,7 +71,7 @@ The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions 
 - **`Tab`** / **`Shift+Tab`** Move the focus to the next/previous field. The focused field's border is highlighted; a dialog with a single field leaves it a no-op. The task create and edit dialogs cycle Task Content → Description → Project.
 - **Type** In the search dialog, filter all tasks by content as you type
 - **`Left/Right`** With a text field focused, move the cursor in it. With a project selector focused (shown with `◂`/`▸` chevrons around its value), step through its options instead: the task's project in the task create and edit dialogs, or the parent project in the project creation dialog.
-- **`Up/Down`** With the Description field focused, move the cursor up/down a line, keeping its column where the line is long enough
+- **`Up/Down`** With the Description field focused, move the cursor up/down a screen row (long lines word-wrap, so this may stay on the same typed line), keeping its column where the row is long enough
 - **`Backspace/Delete`** Edit the focused text field
 - **`y`** In the info and error dialogs, copy their message to the clipboard; `j/k` scrolls a long message and any other key closes them
 - **Mouse** Click a field to move the focus to it; click again on a focused selector's content row, left or right of its middle, to step it backward or forward. Scroll wheel scrolls a long message, same as `j/k`.

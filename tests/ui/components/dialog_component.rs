@@ -895,3 +895,130 @@ fn test_editing_without_touching_description_sends_none() {
         other => panic!("expected EditTask, got {other:?}"),
     }
 }
+
+/// The Description field's rendered height must track `description_field_height`
+/// exactly (its configured content lines, plus the 2 lines of its own border) - a
+/// regression test for a bug where the dialog's chrome budget undercounted by 4
+/// lines, leaving the field squeezed down to a single line regardless of what was
+/// configured.
+#[test]
+fn test_description_field_height_matches_configured_height() {
+    let mut dialog = DialogComponent::new();
+    dialog.update_description_field_height(5);
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    render(&mut dialog);
+    let description_rect = dialog.hit_areas.description.expect("task creation has a description field");
+    assert_eq!(description_rect.height, 5 + 2, "5 content lines plus top/bottom border");
+}
+
+/// Every field rect the dialog reports sits inside the dialog's own outer rect and
+/// doesn't overlap any other field's - on a terminal tall enough that nothing should
+/// need to be squeezed. Guards against the dialog's chrome budget and its layout
+/// constraints disagreeing on how much space each other's chunks take.
+#[test]
+fn test_task_dialog_fields_do_not_overlap() {
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work], Vec::new(), Vec::new());
+    dialog.update_description_field_height(5);
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    render(&mut dialog);
+
+    let outer = dialog.hit_areas.outer;
+    let fields = [
+        dialog.hit_areas.text.expect("text field"),
+        dialog.hit_areas.description.expect("description field"),
+        dialog.hit_areas.selector.expect("selector field"),
+    ];
+
+    for field in fields {
+        assert!(
+            outer.x <= field.x
+                && outer.y <= field.y
+                && field.x + field.width <= outer.x + outer.width
+                && field.y + field.height <= outer.y + outer.height,
+            "field {field:?} must sit inside the dialog's outer rect {outer:?}"
+        );
+    }
+    for i in 0..fields.len() {
+        for j in (i + 1)..fields.len() {
+            assert!(
+                !fields[i].intersects(fields[j]),
+                "fields {:?} and {:?} must not overlap",
+                fields[i],
+                fields[j]
+            );
+        }
+    }
+}
+
+/// On a terminal too short to fit the configured Description height alongside the
+/// dialog's other chrome, the field shrinks instead of the layout overflowing into
+/// overlapping chunks - the fix for a bug where a tall configured height on a short
+/// terminal drew the Description and Project fields on top of each other.
+#[test]
+fn test_description_field_shrinks_on_a_short_terminal_instead_of_overlapping() {
+    let mut dialog = DialogComponent::new();
+    dialog.update_description_field_height(20); // far more than a 10-row terminal can fit
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+    terminal.draw(|f| dialog.render(f, f.area())).unwrap();
+
+    let description = dialog.hit_areas.description.expect("description field");
+    let selector = dialog.hit_areas.selector.expect("selector field");
+    assert!(
+        description.height < 20 + 2,
+        "the field must shrink to fit rather than request its full configured height"
+    );
+    assert!(
+        !description.intersects(selector),
+        "a shrunk field must still not overlap its neighbor: {description:?} vs {selector:?}"
+    );
+}
+
+/// A long line with no explicit newline word-wraps within the field's width rather
+/// than running off its edge - the fix for a bug where the Description field had no
+/// word-wrap at all and simply clipped (and let the terminal cursor run past) any
+/// line wider than the field.
+#[test]
+fn test_long_description_line_wraps_within_the_field_width() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Tab); // Content -> Description
+
+    let long_line = "this is a long description that is wider than the field and must wrap";
+    for ch in long_line.chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+
+    // Re-render with the text in place so `hit_areas` reflects the field the cursor
+    // actually lands in, then read the terminal's own idea of where the cursor is -
+    // not just the dialog's internal `description_cursor`, to also catch the other
+    // half of the original bug: `set_cursor_position` running past the field's
+    // right edge for a line that was never actually wrapped.
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| dialog.render(f, f.area())).unwrap();
+    let description_rect = dialog.hit_areas.description.expect("description field");
+    let cursor = terminal.backend().cursor_position();
+    assert!(
+        cursor.x < description_rect.x + description_rect.width,
+        "the cursor must stay inside the field's right border, not run past it: \
+         cursor {cursor:?}, field {description_rect:?}"
+    );
+    assert!(
+        cursor.y > description_rect.y,
+        "a line this long at this field width must have wrapped onto at least a \
+         second screen row, putting the cursor below the field's top border: \
+         cursor {cursor:?}, field {description_rect:?}"
+    );
+}

@@ -265,8 +265,9 @@ Tab/S+Tab   Move the focus to the next/previous field; the focused
 ←/→         Text field focused: move the cursor. Selector field
             focused (shown with ◂/▸ around its value): step through
             its options, e.g. a task's project.
-↑/↓         Description field focused: move the cursor a line at a
-            time, keeping its column where the line is long enough.
+↑/↓         Description field focused: move the cursor a screen row
+            at a time (long lines word-wrap), keeping its column
+            where the row is long enough.
 Shift+Enter Description field focused: insert a newline instead of
             submitting. Alt+Enter is the fallback on a terminal
             without kitty keyboard protocol support.

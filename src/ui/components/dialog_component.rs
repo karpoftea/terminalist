@@ -26,6 +26,14 @@ use crate::ui::components::dialogs::{
     common::DialogHitAreas, description, label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs,
 };
 
+/// Fallback Description field content width (in characters) for `↑`/`↓` before the
+/// first render has populated `hit_areas.description` with the field's actual drawn
+/// width. Arbitrary but generous - in practice no key reaches `handle_description_key`
+/// before a dialog has rendered at least once, so this never actually gets used; it
+/// exists purely so `description_field_width` has a well-defined answer instead of
+/// an `Option`-shaped API for an edge case that can't occur.
+const DEFAULT_DESCRIPTION_FIELD_WIDTH: usize = 60;
+
 /// A field a multi-field dialog can put the keyboard focus on. `Tab`/`Shift+Tab` cycle
 /// through whichever of these the open dialog actually has; a dialog with a single field
 /// (label creation, for instance) has a cycle of one and `Tab` is a no-op.
@@ -73,8 +81,9 @@ pub struct DialogComponent {
     /// from the start, same convention as the single-line field.
     pub description_buffer: String,
     pub description_cursor: usize,
-    /// First visible source line of the Description field; scrolled by `render` to
-    /// keep the cursor's row in view when the text overflows the field's height.
+    /// First visible screen row of the Description field (after word-wrap, not the
+    /// source line); scrolled by `render` to keep the cursor's row in view when the
+    /// text overflows the field's height.
     pub description_scroll: usize,
     /// Visible lines of the Description field, from `config.ui.description_field_height`.
     pub description_field_height: u16,
@@ -781,10 +790,20 @@ impl DialogComponent {
         edit_text_buffer(&mut self.input_buffer, &mut self.cursor_position, key)
     }
 
+    /// The Description field's current content width in characters: the render-drawn
+    /// rect, minus its border, which is exactly what it was last wrapped to. Falls
+    /// back to a reasonable default before the first render has populated
+    /// `hit_areas.description` - in practice there's no key to handle that early.
+    fn description_field_width(&self) -> usize {
+        self.hit_areas.description.map_or(DEFAULT_DESCRIPTION_FIELD_WIDTH, |rect| {
+            rect.width.saturating_sub(2) as usize
+        })
+    }
+
     /// The editing keys for the Description field: everything `edit_text_buffer` covers,
-    /// plus `↑`/`↓` to move across lines and a newline on `Enter` - but only when
-    /// `insert_newline` says the key arrived with `Shift` or `Alt`, since a bare `Enter`
-    /// must still submit the form. Returns whether the text changed.
+    /// plus `↑`/`↓` to move across wrapped screen rows and a newline on `Enter` - but
+    /// only when `insert_newline` says the key arrived with `Shift` or `Alt`, since a
+    /// bare `Enter` must still submit the form. Returns whether the text changed.
     fn handle_description_key(&mut self, key: KeyCode, insert_newline: bool) -> bool {
         match key {
             KeyCode::Enter if insert_newline => {
@@ -794,17 +813,25 @@ impl DialogComponent {
                 true
             }
             KeyCode::Up => {
-                if let Some(next) =
-                    description::cursor_after_vertical_move(&self.description_buffer, self.description_cursor, true)
-                {
+                let width = self.description_field_width();
+                if let Some(next) = description::cursor_after_vertical_move(
+                    &self.description_buffer,
+                    self.description_cursor,
+                    true,
+                    width,
+                ) {
                     self.description_cursor = next;
                 }
                 false
             }
             KeyCode::Down => {
-                if let Some(next) =
-                    description::cursor_after_vertical_move(&self.description_buffer, self.description_cursor, false)
-                {
+                let width = self.description_field_width();
+                if let Some(next) = description::cursor_after_vertical_move(
+                    &self.description_buffer,
+                    self.description_cursor,
+                    false,
+                    width,
+                ) {
                     self.description_cursor = next;
                 }
                 false
