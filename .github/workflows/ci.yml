@@ -83,6 +83,35 @@ jobs:
     - name: Build
       run: cargo build --verbose
 
+  # Coverage gates: whole-project floor and per-PR diff coverage.
+  # Ubuntu-only and separate from the test matrix above: instrumented builds
+  # recompile everything, so running this across every OS/toolchain cell
+  # would be wasteful. See docs/DEVELOPMENT.md for the thresholds and for
+  # running this locally with scripts/coverage.sh.
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # Full history: covgate needs the merge-base with the PR's base
+        # branch to compute diff coverage.
+        fetch-depth: 0
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Rust cache
+      uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+    - uses: taiki-e/install-action@cargo-llvm-cov
+    - uses: taiki-e/install-action@covgate
+
+    - name: Coverage gates
+      run: scripts/coverage.sh --check --base "origin/${{ github.event.pull_request.base.ref || 'main' }}"
+
   # Security audit (similar to bundler-audit in Ruby)
   security-audit:
     name: Security Audit
