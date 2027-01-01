@@ -59,16 +59,20 @@ pub enum Operation {
     },
     CreateTask {
         content: String,
+        description: Option<String>,
         project: Option<Uuid>,
     },
     CreateSubtask {
         content: String,
+        description: Option<String>,
         parent: Uuid,
         project: Option<Uuid>,
     },
     EditTask {
         task: Uuid,
         content: String,
+        /// `None` leaves the description untouched, `Some("")` clears it explicitly.
+        description: Option<String>,
         move_to: Option<Uuid>,
     },
     CreateProject {
@@ -157,27 +161,37 @@ impl Operation {
                 Ok(()) => done(when.success(), task),
                 Err(e) => failed(ERROR_TASK_DUE_DATE_FAILED, e),
             },
-            Operation::CreateTask { content, project } => {
+            Operation::CreateTask {
+                content,
+                description,
+                project,
+            } => {
                 let landed = if project.is_some() {
                     SUCCESS_TASK_CREATED_PROJECT
                 } else {
                     SUCCESS_TASK_CREATED_INBOX
                 };
-                match sync.create_task(&content, project, None).await {
+                match sync.create_task(&content, description, project, None).await {
                     Ok(()) => done(landed, content),
                     Err(e) => failed(ERROR_TASK_CREATE_FAILED, e),
                 }
             }
             Operation::CreateSubtask {
                 content,
+                description,
                 parent,
                 project,
-            } => match sync.create_task(&content, project, Some(parent)).await {
+            } => match sync.create_task(&content, description, project, Some(parent)).await {
                 Ok(()) => done(SUCCESS_SUBTASK_CREATED, content),
                 Err(e) => failed(ERROR_TASK_CREATE_FAILED, e),
             },
-            Operation::EditTask { task, content, move_to } => {
-                if let Err(e) = sync.update_task_content(&task, &content).await {
+            Operation::EditTask {
+                task,
+                content,
+                description,
+                move_to,
+            } => {
+                if let Err(e) = sync.update_task_content(&task, &content, description).await {
                     return failed(ERROR_TASK_UPDATE_FAILED, e);
                 }
                 if let Some(project) = move_to {

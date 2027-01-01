@@ -200,6 +200,8 @@ impl AppComponent {
         // Update dialog
         self.dialog.update_display_config(self.config.display.clone());
         self.dialog.update_theme(self.config.theme.clone());
+        self.dialog
+            .update_description_field_height(self.config.ui.description_field_height);
         self.dialog.update_data_with_tasks(
             self.state.projects.clone(),
             self.state.labels.clone(),
@@ -313,7 +315,12 @@ impl AppComponent {
     pub async fn handle_event(&mut self, event_type: EventType) -> anyhow::Result<()> {
         let action = match event_type {
             EventType::Mouse(mouse) => {
-                if !self.dialog.is_visible() {
+                if self.dialog.is_visible() {
+                    // Dialog has priority when visible, same as for keyboard events;
+                    // a click behind it (on the sidebar or task list) must not reach
+                    // them.
+                    self.dialog.handle_mouse(mouse)
+                } else {
                     // A press moves the keyboard focus to the panel it lands in;
                     // hovering and scrolling leave it alone.
                     if matches!(mouse.kind, MouseEventKind::Down(_)) {
@@ -333,8 +340,6 @@ impl AppComponent {
                         let task_list_area = Rect::new(self.sidebar_width, 0, task_list_width, self.screen_height);
                         self.task_list.handle_mouse(mouse, task_list_area)
                     }
-                } else {
-                    Action::None
                 }
             }
             EventType::Key(key) => {

@@ -5,9 +5,14 @@ use crate::ui::app_component::AppComponent;
 use crate::ui::core::event_handler::next_event;
 use crate::ui::core::{Component, EventType};
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{
+        DisableMouseCapture, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
+    },
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{
+        disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, EnterAlternateScreen, LeaveAlternateScreen,
+    },
 };
 use ratatui::{
     backend::{Backend, CrosstermBackend},
@@ -31,6 +36,22 @@ pub async fn run_app(
         execute!(stdout, EnableMouseCapture)?;
     }
 
+    // Ask for the kitty keyboard protocol so Shift+Enter (and Alt+Enter) arrive as
+    // distinguishable key events instead of a bare Enter - needed for newlines in the
+    // task description field. Only terminals that actually answer the query get the
+    // push; querying blocks briefly reading the terminal's reply, so this runs once at
+    // startup rather than per-keystroke. Whether it was pushed is remembered so restore
+    // pops it only when it was actually pushed: a Pop sent to a terminal that never
+    // pushed (or doesn't understand the protocol at all) would desync the enhancement
+    // stack, which other programs sharing the terminal after us would then inherit.
+    let keyboard_enhancement_pushed = supports_keyboard_enhancement().unwrap_or(false);
+    if keyboard_enhancement_pushed {
+        execute!(
+            stdout,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )?;
+    }
+
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -46,6 +67,9 @@ pub async fn run_app(
     let result = run_app_loop(&mut terminal, &mut app).await;
 
     // Restore terminal
+    if keyboard_enhancement_pushed {
+        execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags)?;
+    }
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
 

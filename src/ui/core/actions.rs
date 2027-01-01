@@ -52,16 +52,20 @@ pub enum Action {
     SetTaskDue(Uuid, Due),
     CreateTask {
         content: String,
+        description: Option<String>,
         project_uuid: Option<Uuid>,
     },
     CreateSubtask {
         content: String,
+        description: Option<String>,
         parent_uuid: Uuid,
         project_uuid: Option<Uuid>,
     },
     EditTask {
         task_uuid: Uuid,
         content: String,
+        /// `None` leaves the description untouched, `Some("")` clears it explicitly.
+        description: Option<String>,
         /// Set when the edit also moves the task to another project.
         move_to_project: Option<Uuid>,
     },
@@ -142,6 +146,7 @@ pub enum DialogType {
     TaskEdit {
         task_uuid: Uuid,
         content: String,
+        description: Option<String>,
         project_uuid: Uuid,
     },
     ProjectCreation,

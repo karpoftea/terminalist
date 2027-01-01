@@ -1,4 +1,4 @@
-use super::common::{self, shortcuts};
+use super::common::{self, shortcuts, DialogHitAreas};
 use crate::entities::project;
 use crate::theme::Theme;
 use crate::ui::layout::LayoutManager;
@@ -55,8 +55,9 @@ pub fn render_project_creation_dialog(
     cursor_position: usize,
     parent_candidates: &[&project::Model],
     selected_parent_index: Option<usize>,
+    name_focused: bool,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 12, area);
     f.render_widget(Clear, dialog_area);
 
@@ -75,7 +76,8 @@ pub fn render_project_creation_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Project Name", theme);
+    let input_paragraph =
+        common::create_input_paragraph(input_buffer, cursor_position, "Project Name", name_focused, theme);
 
     // Parent project selection field: the full path, truncated on the left to fit the
     // field's inner width (its border eats 2 columns).
@@ -91,16 +93,21 @@ pub fn render_project_creation_dialog(
         }
     };
 
-    let parent_paragraph = common::create_selection_paragraph(parent_project_name, "Parent Project", theme);
+    let parent_focused = !name_focused;
+    let parent_paragraph =
+        common::create_selection_paragraph(parent_project_name.clone(), "Parent Project", parent_focused, theme);
 
-    let instructions = [
+    let mut instructions = vec![
         ("Enter", theme.success, " Create Project"),
         shortcuts::separator(theme),
-        shortcuts::tab_select(theme),
-        (" Parent", theme.border_dim, ""),
-        shortcuts::separator(theme),
-        shortcuts::esc_cancel(theme),
+        shortcuts::tab_field(theme),
     ];
+    if parent_focused {
+        instructions.push(shortcuts::separator(theme));
+        instructions.push(shortcuts::arrows_select(theme));
+    }
+    instructions.push(shortcuts::separator(theme));
+    instructions.push(shortcuts::esc_cancel(theme));
     let instructions_paragraph = common::create_instructions_paragraph(&instructions, theme);
 
     // Render all components
@@ -109,12 +116,23 @@ pub fn render_project_creation_dialog(
     f.render_widget(parent_paragraph, chunks[1]);
     f.render_widget(instructions_paragraph, chunks[3]);
 
-    // Set terminal cursor position with safe u16 conversion and overflow protection
-    let base_x = chunks[0].x.saturating_add(1);
-    let cursor_u16 = u16::try_from(cursor_position).unwrap_or(u16::MAX.saturating_sub(base_x));
-    let final_x = base_x.saturating_add(cursor_u16);
-    let final_y = chunks[0].y.saturating_add(1);
-    f.set_cursor_position((final_x, final_y));
+    // The terminal cursor only makes sense inside the text field.
+    if name_focused {
+        // Set terminal cursor position with safe u16 conversion and overflow protection
+        let base_x = chunks[0].x.saturating_add(1);
+        let cursor_u16 = u16::try_from(cursor_position).unwrap_or(u16::MAX.saturating_sub(base_x));
+        let final_x = base_x.saturating_add(cursor_u16);
+        let final_y = chunks[0].y.saturating_add(1);
+        f.set_cursor_position((final_x, final_y));
+    }
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        description: None,
+        selector: Some(chunks[1]),
+        chevrons: common::selector_chevron_columns(chunks[1], &parent_project_name, parent_focused),
+    }
 }
 
 pub fn render_project_edit_dialog(
@@ -123,7 +141,7 @@ pub fn render_project_edit_dialog(
     input_buffer: &str,
     cursor_position: usize,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 9, area);
     f.render_widget(Clear, dialog_area);
 
@@ -141,7 +159,8 @@ pub fn render_project_edit_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Project Name", theme);
+    // The only field in this dialog's cycle, so it always has focus.
+    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Project Name", true, theme);
 
     let instructions = [
         ("Enter", theme.success, " Save Changes"),
@@ -161,6 +180,14 @@ pub fn render_project_edit_dialog(
     let final_x = base_x.saturating_add(cursor_u16);
     let final_y = chunks[0].y.saturating_add(1);
     f.set_cursor_position((final_x, final_y));
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        description: None,
+        selector: None,
+        chevrons: None,
+    }
 }
 
 #[cfg(test)]

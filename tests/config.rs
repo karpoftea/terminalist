@@ -29,6 +29,24 @@ fn test_config_validation() {
 }
 
 #[test]
+fn test_description_field_height_validation() {
+    let mut config = Config::default();
+    assert!(config.validate().is_ok());
+
+    config.ui.description_field_height = 1;
+    assert!(config.validate().is_err());
+
+    config.ui.description_field_height = 21;
+    assert!(config.validate().is_err());
+
+    config.ui.description_field_height = 2;
+    assert!(config.validate().is_ok());
+
+    config.ui.description_field_height = 20;
+    assert!(config.validate().is_ok());
+}
+
+#[test]
 fn test_config_serialization() {
     let config = Config::default();
     let toml_str = toml::to_string_pretty(&config).unwrap();

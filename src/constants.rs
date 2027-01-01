@@ -72,4 +72,10 @@ pub const SIDEBAR_MAX_WIDTH: u16 = 50;
 pub const SIDEBAR_DEFAULT_WIDTH: u16 = 30;
 pub const MAIN_AREA_MIN_WIDTH: u16 = 20;
 
+// UI Layout Constants (height in lines)
+/// Visible lines of the task dialog's Description field, borders excluded.
+pub const DESCRIPTION_FIELD_MIN_HEIGHT: u16 = 2;
+pub const DESCRIPTION_FIELD_MAX_HEIGHT: u16 = 20;
+pub const DESCRIPTION_FIELD_DEFAULT_HEIGHT: u16 = 5;
+
 pub const MEMORY_LOGS_LIMIT: usize = 5000;

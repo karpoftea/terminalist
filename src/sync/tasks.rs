@@ -111,6 +111,8 @@ impl SyncService {
     ///
     /// # Arguments
     /// * `content` - The content/description of the new task
+    /// * `description` - Optional task description (the longer note field, distinct
+    ///   from `content`)
     /// * `project_uuid` - Optional local project UUID to assign the task to a specific project
     /// * `parent_uuid` - Optional local task UUID to create this task as a subtask of.
     ///   The caller is expected to pass the parent's own `project_uuid` here too, since
@@ -121,6 +123,7 @@ impl SyncService {
     pub async fn create_task(
         &self,
         content: &str,
+        description: Option<String>,
         project_uuid: Option<Uuid>,
         parent_uuid: Option<Uuid>,
     ) -> Result<()> {
@@ -144,7 +147,7 @@ impl SyncService {
         // Create task via backend using backend CreateTaskArgs (lock is not held)
         let task_args = crate::backend::CreateTaskArgs {
             content: content.to_string(),
-            description: None,
+            description,
             // None means "no project" (Inbox); the backend maps the empty
             // sentinel to an omitted `project_id` API parameter.
             project_remote_id: remote_project_id.unwrap_or_default(),
@@ -233,15 +236,24 @@ impl SyncService {
         Ok(())
     }
 
-    /// Update task content
-    pub async fn update_task_content(&self, task_uuid: &Uuid, content: &str) -> Result<()> {
+    /// Update a task's content and description.
+    ///
+    /// `description` follows the dialog's editing convention: `None` leaves the
+    /// description untouched (the field was never the focus of this edit), `Some("")`
+    /// is an explicit clear.
+    pub async fn update_task_content(
+        &self,
+        task_uuid: &Uuid,
+        content: &str,
+        description: Option<String>,
+    ) -> Result<()> {
         // Look up the task's remote_id for backend call
         let remote_id = self.get_task_remote_id(task_uuid).await?;
 
         // Update task via backend using the UpdateTaskArgs structure
         let task_args = crate::backend::UpdateTaskArgs {
             content: Some(content.to_string()),
-            description: None,
+            description: description.clone(),
             priority: None,
             due_date: None,
             due_datetime: None,
@@ -256,6 +268,9 @@ impl SyncService {
         if let Some(task) = TaskRepository::get_by_id(&storage.conn, task_uuid).await? {
             let mut active_model: task::ActiveModel = task.into_active_model();
             active_model.content = ActiveValue::Set(content.to_string());
+            if let Some(description) = description {
+                active_model.description = ActiveValue::Set(Some(description));
+            }
             TaskRepository::update(&storage.conn, active_model).await?;
         }
 
@@ -769,5 +784,70 @@ mod tests {
 
         assert_eq!(stored.due_date.as_deref(), Some("2026-11-21"));
         assert_eq!(stored.due_datetime.as_deref(), Some("2026-11-21T09:30:00"));
+    }
+
+    /// `update_task_content(_, _, None)` leaves the cached description untouched - the
+    /// dialog sends `None` when the user never touched that field.
+    #[tokio::test]
+    async fn update_task_content_with_no_description_leaves_it_untouched() {
+        let (db_path, storage, service, task_uuid) =
+            test_service("update-content-no-description", None, None, reported_task(None, None)).await;
+
+        // Give the cached task a description to start with.
+        {
+            let conn = &storage.lock().await.conn;
+            let task = TaskRepository::get_by_id(conn, &task_uuid).await.unwrap().unwrap();
+            let mut active_model: task::ActiveModel = task.into_active_model();
+            active_model.description = ActiveValue::Set(Some("Existing note".to_string()));
+            TaskRepository::update(conn, active_model).await.unwrap();
+        }
+
+        service.update_task_content(&task_uuid, "New content", None).await.unwrap();
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("task is still cached");
+        teardown(db_path, storage).await;
+
+        assert_eq!(stored.content, "New content");
+        assert_eq!(
+            stored.description.as_deref(),
+            Some("Existing note"),
+            "None must leave an existing description alone"
+        );
+    }
+
+    /// `update_task_content(_, _, Some(""))` is an explicit clear, distinct from `None`.
+    #[tokio::test]
+    async fn update_task_content_with_empty_description_clears_it() {
+        let (db_path, storage, service, task_uuid) = test_service(
+            "update-content-clear-description",
+            None,
+            None,
+            reported_task(None, None),
+        )
+        .await;
+
+        {
+            let conn = &storage.lock().await.conn;
+            let task = TaskRepository::get_by_id(conn, &task_uuid).await.unwrap().unwrap();
+            let mut active_model: task::ActiveModel = task.into_active_model();
+            active_model.description = ActiveValue::Set(Some("Existing note".to_string()));
+            TaskRepository::update(conn, active_model).await.unwrap();
+        }
+
+        service
+            .update_task_content(&task_uuid, "New content", Some(String::new()))
+            .await
+            .unwrap();
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("task is still cached");
+        teardown(db_path, storage).await;
+
+        assert_eq!(stored.description.as_deref(), Some(""));
     }
 }

@@ -121,19 +121,25 @@ impl AppComponent {
                 Action::None
             }
             // Task operations with background execution
-            Action::CreateTask { content, project_uuid } => {
+            Action::CreateTask {
+                content,
+                description,
+                project_uuid,
+            } => {
                 match project_uuid {
                     Some(uuid) => info!("Task: Creating '{}' in project {}", content, uuid),
                     None => info!("Task: Creating '{}' in inbox", content),
                 }
                 self.spawn(Operation::CreateTask {
                     content,
+                    description,
                     project: project_uuid,
                 });
                 Action::None
             }
             Action::CreateSubtask {
                 content,
+                description,
                 parent_uuid,
                 project_uuid,
             } => {
@@ -146,6 +152,7 @@ impl AppComponent {
                 self.task_list.force_expand_task(parent_uuid);
                 self.spawn(Operation::CreateSubtask {
                     content,
+                    description,
                     parent: parent_uuid,
                     project: project_uuid,
                 });
@@ -196,12 +203,14 @@ impl AppComponent {
             Action::EditTask {
                 task_uuid,
                 content,
+                description,
                 move_to_project,
             } => {
                 info!("Task: Editing {} to '{}'", self.describe_task(task_uuid), content);
                 self.spawn(Operation::EditTask {
                     task: task_uuid,
                     content,
+                    description,
                     move_to: move_to_project,
                 });
                 Action::None

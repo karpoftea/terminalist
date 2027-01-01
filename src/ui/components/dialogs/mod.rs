@@ -1,4 +1,5 @@
-mod common;
+pub(crate) mod common;
+pub(crate) mod description;
 
 pub(crate) mod label_dialogs;
 pub(crate) mod project_dialogs;

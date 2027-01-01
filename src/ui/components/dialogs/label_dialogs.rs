@@ -1,4 +1,4 @@
-use super::common::{self, shortcuts};
+use super::common::{self, shortcuts, DialogHitAreas};
 use crate::theme::Theme;
 use crate::ui::layout::LayoutManager;
 use ratatui::{
@@ -14,7 +14,7 @@ pub fn render_label_dialog(
     cursor_position: usize,
     is_editing: bool,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(65, 9, area);
     f.render_widget(Clear, dialog_area);
 
@@ -33,7 +33,8 @@ pub fn render_label_dialog(
         ])
         .split(inner_area);
 
-    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Label Name", theme);
+    // The only field in this dialog's cycle, so it always has focus.
+    let input_paragraph = common::create_input_paragraph(input_buffer, cursor_position, "Label Name", true, theme);
 
     // Instructions based on mode
     let action = if is_editing {
@@ -56,4 +57,12 @@ pub fn render_label_dialog(
     let final_x = base_x.saturating_add(cursor_u16);
     let final_y = chunks[0].y.saturating_add(1);
     f.set_cursor_position((final_x, final_y));
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: Some(chunks[0]),
+        description: None,
+        selector: None,
+        chevrons: None,
+    }
 }

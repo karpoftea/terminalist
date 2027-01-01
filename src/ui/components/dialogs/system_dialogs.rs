@@ -1,3 +1,4 @@
+use super::common::DialogHitAreas;
 use crate::icons::{INFO, WARNING};
 use crate::logger;
 use crate::theme::Theme;
@@ -26,7 +27,7 @@ fn render_scrollable_message_dialog(
     scroll_offset: usize,
     scrollbar_state: &mut ScrollbarState,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(config.width_percent, config.height_lines, area);
     f.render_widget(Clear, dialog_area);
 
@@ -96,9 +97,17 @@ fn render_scrollable_message_dialog(
 
         f.render_stateful_widget(scrollbar, content_area, scrollbar_state);
     }
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: None,
+        description: None,
+        selector: None,
+        chevrons: None,
+    }
 }
 
-pub fn render_delete_confirmation_dialog(f: &mut Frame, area: Rect, item_type: &str, theme: &Theme) {
+pub fn render_delete_confirmation_dialog(f: &mut Frame, area: Rect, item_type: &str, theme: &Theme) -> DialogHitAreas {
     let dialog_area = LayoutManager::centered_rect_lines(60, 8, area);
     f.render_widget(Clear, dialog_area);
 
@@ -152,6 +161,14 @@ pub fn render_delete_confirmation_dialog(f: &mut Frame, area: Rect, item_type: &
     f.render_widget(main_block, dialog_area);
     f.render_widget(message_paragraph, chunks[0]);
     f.render_widget(instructions_paragraph, chunks[2]);
+
+    DialogHitAreas {
+        outer: dialog_area,
+        text: None,
+        description: None,
+        selector: None,
+        chevrons: None,
+    }
 }
 
 pub fn render_info_dialog(
@@ -161,14 +178,14 @@ pub fn render_info_dialog(
     scroll_offset: usize,
     scrollbar_state: &mut ScrollbarState,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let config = ScrollableDialogConfig {
         title: format!("{INFO} Info"),
         color: theme.info_dialog,
         width_percent: 60,
         height_lines: 10,
     };
-    render_scrollable_message_dialog(f, area, config, message, scroll_offset, scrollbar_state, theme);
+    render_scrollable_message_dialog(f, area, config, message, scroll_offset, scrollbar_state, theme)
 }
 
 pub fn render_error_dialog(
@@ -178,14 +195,14 @@ pub fn render_error_dialog(
     scroll_offset: usize,
     scrollbar_state: &mut ScrollbarState,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let config = ScrollableDialogConfig {
         title: format!("{WARNING} Error"),
         color: theme.danger,
         width_percent: 70,
         height_lines: 12,
     };
-    render_scrollable_message_dialog(f, area, config, message, scroll_offset, scrollbar_state, theme);
+    render_scrollable_message_dialog(f, area, config, message, scroll_offset, scrollbar_state, theme)
 }
 
 pub fn render_help_dialog(
@@ -194,7 +211,7 @@ pub fn render_help_dialog(
     scroll_offset: usize,
     scrollbar_state: &mut ScrollbarState,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let help_content = r"
 TERMINALIST - Todoist Terminal Client
 ====================================
@@ -238,6 +255,27 @@ t           Set task due date to today
 T           Set task due date to tomorrow
 w           Set task due date to next week (Monday)
 W           Set task due date to next week end (Saturday)
+
+DIALOGS
+-------
+Tab/S+Tab   Move the focus to the next/previous field; the focused
+            field's border is highlighted. A single-field dialog
+            leaves it a no-op. Task dialogs cycle Content ->
+            Description -> Project.
+←/→         Text field focused: move the cursor. Selector field
+            focused (shown with ◂/▸ around its value): step through
+            its options, e.g. a task's project.
+↑/↓         Description field focused: move the cursor a screen row
+            at a time (long lines word-wrap), keeping its column
+            where the row is long enough.
+Shift+Enter Description field focused: insert a newline instead of
+            submitting. Alt+Enter is the fallback on a terminal
+            without kitty keyboard protocol support.
+Mouse       Click a field to focus it; click a focused selector again,
+            left/right of its middle, to step it. Wheel scrolls a
+            long message.
+Enter       Confirm (Description field included). Esc cancels and
+            closes.
 
 SYNC & DATA
 -----------
@@ -340,6 +378,14 @@ Press 'Esc', '?' or 'h' to close this help panel
 
         f.render_stateful_widget(scrollbar, help_content_area, scrollbar_state);
     }
+
+    DialogHitAreas {
+        outer: help_area,
+        text: None,
+        description: None,
+        selector: None,
+        chevrons: None,
+    }
 }
 
 pub fn render_logs_dialog(
@@ -348,7 +394,7 @@ pub fn render_logs_dialog(
     scroll_offset: usize,
     scrollbar_state: &mut ScrollbarState,
     theme: &Theme,
-) {
+) -> DialogHitAreas {
     let logs_area = LayoutManager::centered_rect(90, 90, area);
     f.render_widget(Clear, logs_area);
 
@@ -407,5 +453,13 @@ pub fn render_logs_dialog(
             .thumb_style(Style::default().fg(theme.text));
 
         f.render_stateful_widget(scrollbar, logs_content_area, scrollbar_state);
+    }
+
+    DialogHitAreas {
+        outer: logs_area,
+        text: None,
+        description: None,
+        selector: None,
+        chevrons: None,
     }
 }

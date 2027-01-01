@@ -27,6 +27,7 @@ default_project = "today"         # Options: "inbox", "today", "tomorrow", "upco
 mouse_enabled = true              # Enable mouse support
 sidebar_width = 30                # Sidebar width in columns (15-50)
 sidebar_visible = true            # Show the sidebar on startup
+description_field_height = 5      # Task dialog Description field height in lines (2-20)
 
 [sync]
 auto_sync_interval_minutes = 5    # Auto-sync interval in minutes (0 = disabled, 1440 max)
@@ -72,6 +73,7 @@ visual language, so they're always red/orange/blue/white regardless of your `[th
 - **mouse_enabled**: Enable or disable mouse support
 - **sidebar_width**: Width of the sidebar in columns (must be between 15-50)
 - **sidebar_visible**: Whether the sidebar is shown at startup. `b` toggles it at any time.
+- **description_field_height**: Visible lines of the task dialog's Description field (must be between 2-20)
 
 ### Sync Configuration
 
