@@ -200,6 +200,8 @@ impl AppComponent {
         // Update dialog
         self.dialog.update_display_config(self.config.display.clone());
         self.dialog.update_theme(self.config.theme.clone());
+        self.dialog
+            .update_description_field_height(self.config.ui.description_field_height);
         self.dialog.update_data_with_tasks(
             self.state.projects.clone(),
             self.state.labels.clone(),

@@ -21,6 +21,8 @@ pub struct DialogHitAreas {
     pub outer: Rect,
     /// The free-text field's rect, if the open dialog has one.
     pub text: Option<Rect>,
+    /// The Description field's rect, if the open dialog has one (task creation/edit).
+    pub description: Option<Rect>,
     /// The selector field's rect, if the open dialog has one (task/project creation,
     /// task edit). A subtask dialog's read-only Parent field is deliberately left out,
     /// same as it's left out of the `Tab` cycle: there's nothing a click there could do.
@@ -80,6 +82,32 @@ pub fn create_input_paragraph<'a>(
     Paragraph::new(input_buffer)
         .block(input_block)
         .style(Style::default().fg(theme.text))
+}
+
+/// Creates a multi-line input field block, used only by the Description field. Unlike
+/// `create_input_paragraph`, it scrolls vertically: `scroll` is the first visible source
+/// line (no word-wrap, so a source line is always one screen row - matching the cursor
+/// row/column math in `dialogs::description`, which would otherwise have to account for
+/// wrapped rather than typed lines).
+pub fn create_multiline_input_paragraph<'a>(
+    text: &'a str,
+    field_title: &str,
+    focused: bool,
+    scroll: u16,
+    theme: &Theme,
+) -> Paragraph<'a> {
+    let border_color = if focused { theme.accent } else { theme.border_dim };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", field_title))
+        .title_style(Style::default().fg(theme.text))
+        .style(Style::default().fg(border_color));
+
+    Paragraph::new(text)
+        .block(block)
+        .style(Style::default().fg(theme.text))
+        .scroll((scroll, 0))
 }
 
 /// Creates a selection field block (read-only display with title). `focused` draws the
@@ -148,5 +176,11 @@ pub mod shortcuts {
     /// has focus, so callers show it conditionally rather than always.
     pub fn arrows_select(theme: &Theme) -> InstructionShortcut {
         ("←/→", theme.info, " Select")
+    }
+
+    /// `Shift+Enter` inserts a newline in the Description field; `Enter` alone still
+    /// submits the form. Shown only while that field has focus, same as `arrows_select`.
+    pub fn shift_enter_newline(theme: &Theme) -> InstructionShortcut {
+        ("Shift+Enter", theme.info, " Newline")
     }
 }

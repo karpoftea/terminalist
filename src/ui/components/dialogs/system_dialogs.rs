@@ -101,6 +101,7 @@ fn render_scrollable_message_dialog(
     DialogHitAreas {
         outer: dialog_area,
         text: None,
+        description: None,
         selector: None,
         chevrons: None,
     }
@@ -164,6 +165,7 @@ pub fn render_delete_confirmation_dialog(f: &mut Frame, area: Rect, item_type: &
     DialogHitAreas {
         outer: dialog_area,
         text: None,
+        description: None,
         selector: None,
         chevrons: None,
     }
@@ -258,14 +260,21 @@ DIALOGS
 -------
 Tab/S+Tab   Move the focus to the next/previous field; the focused
             field's border is highlighted. A single-field dialog
-            leaves it a no-op.
+            leaves it a no-op. Task dialogs cycle Content ->
+            Description -> Project.
 ←/→         Text field focused: move the cursor. Selector field
             focused (shown with ◂/▸ around its value): step through
             its options, e.g. a task's project.
+↑/↓         Description field focused: move the cursor a line at a
+            time, keeping its column where the line is long enough.
+Shift+Enter Description field focused: insert a newline instead of
+            submitting. Alt+Enter is the fallback on a terminal
+            without kitty keyboard protocol support.
 Mouse       Click a field to focus it; click a focused selector again,
             left/right of its middle, to step it. Wheel scrolls a
             long message.
-Enter       Confirm. Esc cancels and closes.
+Enter       Confirm (Description field included). Esc cancels and
+            closes.
 
 SYNC & DATA
 -----------
@@ -372,6 +381,7 @@ Press 'Esc', '?' or 'h' to close this help panel
     DialogHitAreas {
         outer: help_area,
         text: None,
+        description: None,
         selector: None,
         chevrons: None,
     }
@@ -447,6 +457,7 @@ pub fn render_logs_dialog(
     DialogHitAreas {
         outer: logs_area,
         text: None,
+        description: None,
         selector: None,
         chevrons: None,
     }

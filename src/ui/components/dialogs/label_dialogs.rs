@@ -61,6 +61,7 @@ pub fn render_label_dialog(
     DialogHitAreas {
         outer: dialog_area,
         text: Some(chunks[0]),
+        description: None,
         selector: None,
         chevrons: None,
     }

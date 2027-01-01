@@ -129,6 +129,7 @@ pub fn render_project_creation_dialog(
     DialogHitAreas {
         outer: dialog_area,
         text: Some(chunks[0]),
+        description: None,
         selector: Some(chunks[1]),
         chevrons: common::selector_chevron_columns(chunks[1], &parent_project_name, parent_focused),
     }
@@ -183,6 +184,7 @@ pub fn render_project_edit_dialog(
     DialogHitAreas {
         outer: dialog_area,
         text: Some(chunks[0]),
+        description: None,
         selector: None,
         chevrons: None,
     }

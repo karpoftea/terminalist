@@ -2,7 +2,10 @@
 //!
 //! This module handles loading, parsing, and validation of configuration files.
 
-use crate::constants::{CONFIG_GENERATED, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
+use crate::constants::{
+    CONFIG_GENERATED, DESCRIPTION_FIELD_DEFAULT_HEIGHT, DESCRIPTION_FIELD_MAX_HEIGHT, DESCRIPTION_FIELD_MIN_HEIGHT,
+    SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+};
 use crate::theme::{RawTheme, Theme, ThemeWarning};
 use crate::utils::datetime;
 use anyhow::{Context, Result};
@@ -45,6 +48,8 @@ pub struct UiConfig {
     pub sidebar_width: u16,
     /// Show sidebar on startup
     pub sidebar_visible: bool,
+    /// Visible lines of the task dialog's Description field
+    pub description_field_height: u16,
 }
 
 /// Sync configuration
@@ -88,6 +93,7 @@ impl Default for UiConfig {
             mouse_enabled: true,
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
             sidebar_visible: true,
+            description_field_height: DESCRIPTION_FIELD_DEFAULT_HEIGHT,
         }
     }
 }
@@ -184,6 +190,17 @@ impl Config {
                 SIDEBAR_MIN_WIDTH,
                 SIDEBAR_MAX_WIDTH,
                 self.ui.sidebar_width
+            );
+        }
+
+        if self.ui.description_field_height < DESCRIPTION_FIELD_MIN_HEIGHT
+            || self.ui.description_field_height > DESCRIPTION_FIELD_MAX_HEIGHT
+        {
+            anyhow::bail!(
+                "description_field_height must be between {} and {} lines, got {}",
+                DESCRIPTION_FIELD_MIN_HEIGHT,
+                DESCRIPTION_FIELD_MAX_HEIGHT,
+                self.ui.description_field_height
             );
         }
 

@@ -5,6 +5,7 @@
 //! label management, and system functions like search and debugging.
 
 use crate::config::DisplayConfig;
+use crate::constants::DESCRIPTION_FIELD_DEFAULT_HEIGHT;
 use crate::entities::{label, project, task};
 use crate::sync::SyncService;
 use crate::theme::Theme;
@@ -13,7 +14,7 @@ use crate::ui::core::{
     actions::{Action, DialogType},
     Component,
 };
-use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::{Position, Rect},
     widgets::ScrollbarState,
@@ -22,7 +23,7 @@ use ratatui::{
 use uuid::Uuid;
 
 use crate::ui::components::dialogs::{
-    common::DialogHitAreas, label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs,
+    common::DialogHitAreas, description, label_dialogs, project_dialogs, scroll_behavior, system_dialogs, task_dialogs,
 };
 
 /// A field a multi-field dialog can put the keyboard focus on. `Tab`/`Shift+Tab` cycle
@@ -33,6 +34,9 @@ enum DialogField {
     /// The free-text field: task content, project name, or label name depending on
     /// which dialog is open.
     Text,
+    /// The task's (optional, multi-line) description. Only present in the task and
+    /// subtask dialogs.
+    Description,
     /// The task's project, or a new project's parent project. Stepped with `←`/`→`
     /// instead of typed into.
     Selector,
@@ -63,6 +67,17 @@ pub struct DialogComponent {
     pub dialog_type: Option<DialogType>,
     pub input_buffer: String,
     pub cursor_position: usize,
+    /// The task dialog's Description field: a second, multi-line text buffer with its
+    /// own cursor, entirely separate from `input_buffer`/`cursor_position` which hold
+    /// the task's content. `cursor_position` here counts characters (newlines included)
+    /// from the start, same convention as the single-line field.
+    pub description_buffer: String,
+    pub description_cursor: usize,
+    /// First visible source line of the Description field; scrolled by `render` to
+    /// keep the cursor's row in view when the text overflows the field's height.
+    pub description_scroll: usize,
+    /// Visible lines of the Description field, from `config.ui.description_field_height`.
+    pub description_field_height: u16,
     pub projects: Vec<project::Model>,
     pub labels: Vec<label::Model>,
     pub tasks: Vec<task::Model>,
@@ -103,6 +118,10 @@ impl DialogComponent {
             dialog_type: None,
             input_buffer: String::new(),
             cursor_position: 0,
+            description_buffer: String::new(),
+            description_cursor: 0,
+            description_scroll: 0,
+            description_field_height: DESCRIPTION_FIELD_DEFAULT_HEIGHT,
             projects: Vec::new(),
             labels: Vec::new(),
             tasks: Vec::new(),
@@ -127,6 +146,10 @@ impl DialogComponent {
 
     pub fn update_theme(&mut self, theme: Theme) {
         self.theme = theme;
+    }
+
+    pub fn update_description_field_height(&mut self, height: u16) {
+        self.description_field_height = height;
     }
 
     pub fn update_data_with_tasks(
@@ -207,6 +230,8 @@ impl DialogComponent {
 
                     let action = Action::CreateTask {
                         content: self.input_buffer.clone(),
+                        // An empty description is the same as never having typed one.
+                        description: (!self.description_buffer.is_empty()).then(|| self.description_buffer.clone()),
                         project_uuid,
                     };
                     self.clear_dialog();
@@ -223,6 +248,7 @@ impl DialogComponent {
                 if !self.input_buffer.is_empty() {
                     let action = Action::CreateSubtask {
                         content: self.input_buffer.clone(),
+                        description: (!self.description_buffer.is_empty()).then(|| self.description_buffer.clone()),
                         parent_uuid: *parent_uuid,
                         project_uuid: *project_uuid,
                     };
@@ -235,14 +261,20 @@ impl DialogComponent {
             Some(DialogType::TaskEdit {
                 task_uuid,
                 project_uuid,
+                description: original_description,
                 ..
             }) => {
                 if !self.input_buffer.is_empty() {
                     // Only move when Tab landed on a project other than the task's own
                     let move_to_project = self.selected_task_project_uuid.filter(|uuid| uuid != project_uuid);
+                    // Only send a description if it actually changed: untouched, `None`
+                    // leaves it alone; edited down to empty, `Some("")` clears it explicitly.
+                    let original = original_description.clone().unwrap_or_default();
+                    let description = (self.description_buffer != original).then(|| self.description_buffer.clone());
                     let action = Action::EditTask {
                         task_uuid: *task_uuid,
                         content: self.input_buffer.clone(),
+                        description,
                         move_to_project,
                     };
                     self.clear_dialog();
@@ -335,6 +367,9 @@ impl DialogComponent {
         self.dialog_type = None;
         self.input_buffer.clear();
         self.cursor_position = 0;
+        self.description_buffer.clear();
+        self.description_cursor = 0;
+        self.description_scroll = 0;
         self.selected_project_index = 0;
         self.selected_parent_project_index = None;
         self.selected_task_project_uuid = None; // Reset to Inbox for task creation
@@ -346,13 +381,17 @@ impl DialogComponent {
     }
 
     /// The fields the open dialog's `Tab` cycle actually has, in order. A dialog with a
-    /// single field (label creation/edit, project edit, subtask creation) returns one
-    /// entry, so `Tab` has nothing to move to and stays a no-op.
+    /// single field (label creation/edit, project edit) returns one entry, so `Tab` has
+    /// nothing to move to and stays a no-op.
     fn dialog_fields(&self) -> &'static [DialogField] {
         match self.dialog_type {
-            Some(DialogType::TaskCreation { .. } | DialogType::TaskEdit { .. } | DialogType::ProjectCreation) => {
-                &[DialogField::Text, DialogField::Selector]
+            Some(DialogType::TaskCreation { .. } | DialogType::TaskEdit { .. }) => {
+                &[DialogField::Text, DialogField::Description, DialogField::Selector]
             }
+            // A subtask's project is inherited from its parent, so there is no selector
+            // to cycle to - but it still has a description.
+            Some(DialogType::SubtaskCreation { .. }) => &[DialogField::Text, DialogField::Description],
+            Some(DialogType::ProjectCreation) => &[DialogField::Text, DialogField::Selector],
             _ => &[DialogField::Text],
         }
     }
@@ -405,26 +444,45 @@ impl DialogComponent {
     }
 
     fn render_task_creation_dialog(&mut self, f: &mut Frame, area: Rect) {
-        let task_projects = self.get_task_projects();
+        // Cloned rather than borrowed: `get_task_projects()` ties its return value's
+        // lifetime to `&self`, which would keep the whole struct borrowed immutably for
+        // as long as it's alive - conflicting with the `&mut self.description_scroll`
+        // the render call below also needs.
+        let task_projects: Vec<project::Model> = self.get_task_projects().into_iter().cloned().collect();
+        let task_projects: Vec<&project::Model> = task_projects.iter().collect();
+        let selected_project_index = self.selected_task_project_index();
+        let content_focused = self.is_focused(DialogField::Text);
+        let description_focused = self.is_focused(DialogField::Description);
         self.hit_areas = task_dialogs::render_task_dialog(
             f,
             area,
             &self.input_buffer,
             self.cursor_position,
+            &self.description_buffer,
+            self.description_cursor,
+            &mut self.description_scroll,
+            self.description_field_height,
             &task_projects,
-            self.selected_task_project_index(),
+            selected_project_index,
             false, // is_editing
-            self.is_focused(DialogField::Text),
+            content_focused,
+            description_focused,
             &self.theme,
         );
     }
 
     fn render_subtask_creation_dialog(&mut self, f: &mut Frame, area: Rect, parent_content: &str) {
+        let description_focused = self.is_focused(DialogField::Description);
         self.hit_areas = task_dialogs::render_subtask_dialog(
             f,
             area,
             &self.input_buffer,
             self.cursor_position,
+            &self.description_buffer,
+            self.description_cursor,
+            &mut self.description_scroll,
+            self.description_field_height,
+            description_focused,
             parent_content,
             &self.theme,
         );
@@ -483,16 +541,23 @@ impl DialogComponent {
         let selected = self
             .selected_task_project_uuid
             .and_then(|uuid| projects.iter().position(|p| p.uuid == uuid));
+        let content_focused = self.is_focused(DialogField::Text);
+        let description_focused = self.is_focused(DialogField::Description);
 
         self.hit_areas = task_dialogs::render_task_dialog(
             f,
             area,
             &self.input_buffer,
             self.cursor_position,
+            &self.description_buffer,
+            self.description_cursor,
+            &mut self.description_scroll,
+            self.description_field_height,
             &projects,
             selected,
             true, // is_editing
-            self.is_focused(DialogField::Text),
+            content_focused,
+            description_focused,
             &self.theme,
         );
     }
@@ -628,6 +693,7 @@ impl DialogComponent {
         self.hit_areas = DialogHitAreas {
             outer: popup_area,
             text: Some(layout[0]),
+            description: None,
             selector: None,
             chevrons: None,
         };
@@ -654,12 +720,43 @@ fn cycle(current: Option<usize>, len: usize, backward: bool) -> Option<usize> {
     (next < len).then_some(next)
 }
 
-impl DialogComponent {
-    /// Byte offset of the cursor, which counts characters, in `input_buffer`.
-    fn cursor_byte_pos(&self) -> usize {
-        self.input_buffer.chars().take(self.cursor_position).map(char::len_utf8).sum()
-    }
+/// Byte offset of `cursor` (a char index) in `buffer`. Shared by every text field,
+/// single- and multi-line alike.
+fn cursor_byte_pos(buffer: &str, cursor: usize) -> usize {
+    buffer.chars().take(cursor).map(char::len_utf8).sum()
+}
 
+/// Insert/delete/move-left-right editing, in terms of a char-counting cursor, shared by
+/// every text buffer in the dialog (the single-line fields and the Description field's
+/// within-line editing alike). Returns whether the buffer changed.
+fn edit_text_buffer(buffer: &mut String, cursor: &mut usize, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Char(c) => {
+            let at = cursor_byte_pos(buffer, *cursor);
+            buffer.insert(at, c);
+            *cursor += 1;
+            return true;
+        }
+        KeyCode::Backspace if *cursor > 0 => {
+            let at = cursor_byte_pos(buffer, *cursor);
+            let previous = buffer.chars().nth(*cursor - 1).map_or(1, char::len_utf8);
+            buffer.remove(at - previous);
+            *cursor -= 1;
+            return true;
+        }
+        KeyCode::Delete if *cursor < buffer.chars().count() => {
+            let at = cursor_byte_pos(buffer, *cursor);
+            buffer.remove(at);
+            return true;
+        }
+        KeyCode::Left if *cursor > 0 => *cursor -= 1,
+        KeyCode::Right if *cursor < buffer.chars().count() => *cursor += 1,
+        _ => {}
+    }
+    false
+}
+
+impl DialogComponent {
     /// The scroll keys shared by the info, error, help and logs dialogs. Returns whether the
     /// key was one of them.
     fn handle_scroll_key(&mut self, key: KeyCode) -> bool {
@@ -675,37 +772,45 @@ impl DialogComponent {
         true
     }
 
-    /// The text-editing keys shared by every input dialog. Returns whether the text changed,
-    /// which is what tells the search dialog to run a new query.
+    /// The single-line text-editing keys shared by every plain input dialog (task
+    /// content, project/label name, search query). Returns whether the text changed,
+    /// which is what tells the search dialog to run a new query. The Description field
+    /// needs more than this (newlines, vertical movement), so it has its own
+    /// `handle_description_key` instead of going through here.
     fn handle_input_key(&mut self, key: KeyCode) -> bool {
+        edit_text_buffer(&mut self.input_buffer, &mut self.cursor_position, key)
+    }
+
+    /// The editing keys for the Description field: everything `edit_text_buffer` covers,
+    /// plus `↑`/`↓` to move across lines and a newline on `Enter` - but only when
+    /// `insert_newline` says the key arrived with `Shift` or `Alt`, since a bare `Enter`
+    /// must still submit the form. Returns whether the text changed.
+    fn handle_description_key(&mut self, key: KeyCode, insert_newline: bool) -> bool {
         match key {
-            KeyCode::Char(c) => {
-                let at = self.cursor_byte_pos();
-                self.input_buffer.insert(at, c);
-                self.cursor_position += 1;
-                return true;
+            KeyCode::Enter if insert_newline => {
+                let at = description::byte_pos(&self.description_buffer, self.description_cursor);
+                self.description_buffer.insert(at, '\n');
+                self.description_cursor += 1;
+                true
             }
-            KeyCode::Backspace if self.cursor_position > 0 => {
-                let at = self.cursor_byte_pos();
-                let previous = self
-                    .input_buffer
-                    .chars()
-                    .nth(self.cursor_position - 1)
-                    .map_or(1, char::len_utf8);
-                self.input_buffer.remove(at - previous);
-                self.cursor_position -= 1;
-                return true;
+            KeyCode::Up => {
+                if let Some(next) =
+                    description::cursor_after_vertical_move(&self.description_buffer, self.description_cursor, true)
+                {
+                    self.description_cursor = next;
+                }
+                false
             }
-            KeyCode::Delete if self.cursor_position < self.input_buffer.chars().count() => {
-                let at = self.cursor_byte_pos();
-                self.input_buffer.remove(at);
-                return true;
+            KeyCode::Down => {
+                if let Some(next) =
+                    description::cursor_after_vertical_move(&self.description_buffer, self.description_cursor, false)
+                {
+                    self.description_cursor = next;
+                }
+                false
             }
-            KeyCode::Left if self.cursor_position > 0 => self.cursor_position -= 1,
-            KeyCode::Right if self.cursor_position < self.input_buffer.chars().count() => self.cursor_position += 1,
-            _ => {}
+            _ => edit_text_buffer(&mut self.description_buffer, &mut self.description_cursor, key),
         }
-        false
     }
 
     /// `←`/`→` steps the focused selector field of whichever dialog is open. A no-op
@@ -800,6 +905,11 @@ impl DialogComponent {
             return Action::None;
         }
 
+        if self.hit_areas.description.is_some_and(|rect| rect.contains(position)) {
+            self.focused_field = DialogField::Description;
+            return Action::None;
+        }
+
         if self.hit_areas.text.is_some_and(|rect| rect.contains(position)) {
             self.focused_field = DialogField::Text;
         }
@@ -852,6 +962,17 @@ impl Component for DialogComponent {
             // Input dialogs: task, project and label creation and editing.
             _ => match key.code {
                 KeyCode::Esc => Action::HideDialog,
+                // A bare Enter always submits, even with the Description field focused;
+                // Shift+Enter (and Alt+Enter, the fallback on a terminal that doesn't
+                // speak the kitty keyboard protocol and so can't tell a plain Enter from
+                // a Shift'd one) inserts a newline there instead.
+                KeyCode::Enter
+                    if self.is_focused(DialogField::Description)
+                        && key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
+                {
+                    self.handle_description_key(key.code, true);
+                    Action::None
+                }
                 KeyCode::Enter => self.handle_submit(),
                 KeyCode::Tab => {
                     self.cycle_focus(false);
@@ -872,8 +993,13 @@ impl Component for DialogComponent {
                     self.step_selector(false);
                     Action::None
                 }
-                // Every other key is text editing, which only makes sense while the
-                // text field has focus; the selector has nothing to type into.
+                // Every other key is text editing, which only makes sense while a text
+                // field has focus; the selector has nothing to type into. The Description
+                // field alone reacts to ↑/↓, moving the cursor a line at a time.
+                code if self.is_focused(DialogField::Description) => {
+                    self.handle_description_key(code, false);
+                    Action::None
+                }
                 code if self.is_focused(DialogField::Text) => {
                     self.handle_input_key(code);
                     Action::None
@@ -892,10 +1018,16 @@ impl Component for DialogComponent {
                 // Pre-populate input for edit dialogs
                 match &dialog_type {
                     DialogType::TaskEdit {
-                        content, project_uuid, ..
+                        content,
+                        description,
+                        project_uuid,
+                        ..
                     } => {
                         self.input_buffer = content.clone();
                         self.cursor_position = content.chars().count();
+                        self.description_buffer = description.clone().unwrap_or_default();
+                        self.description_cursor = self.description_buffer.chars().count();
+                        self.description_scroll = 0;
                         self.selected_task_project_uuid = Some(*project_uuid);
                     }
                     DialogType::ProjectEdit { name, .. } => {
@@ -909,6 +1041,9 @@ impl Component for DialogComponent {
                     DialogType::TaskCreation { default_project_uuid } => {
                         self.input_buffer.clear();
                         self.cursor_position = 0;
+                        self.description_buffer.clear();
+                        self.description_cursor = 0;
+                        self.description_scroll = 0;
                         // Preselect the default project when one is provided
                         if let Some(project_uuid) = default_project_uuid {
                             let task_projects = self.get_task_projects();
@@ -931,9 +1066,14 @@ impl Component for DialogComponent {
                         self.cursor_position = 0;
                         self.search_results.clear();
                     }
+                    // SubtaskCreation falls here too: it starts with a blank description,
+                    // same as task creation.
                     _ => {
                         self.input_buffer.clear();
                         self.cursor_position = 0;
+                        self.description_buffer.clear();
+                        self.description_cursor = 0;
+                        self.description_scroll = 0;
                     }
                 }
                 self.dialog_type = Some(dialog_type.clone());

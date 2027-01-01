@@ -65,12 +65,14 @@ The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions 
 
 ## Dialogs
 
-- **`Enter`** Confirm. In the search dialog, close it.
+- **`Enter`** Confirm. In the search dialog, close it. With the Description field focused, still confirms rather than inserting a newline.
+- **`Shift+Enter`** With the Description field focused, insert a newline instead of submitting. Falls back to **`Alt+Enter`** on a terminal without kitty keyboard protocol support (Terminal.app, GNOME Terminal, older Windows Terminal), where `Shift+Enter` arrives indistinguishable from a plain `Enter`.
 - **`Esc`** Cancel and close
-- **`Tab`** / **`Shift+Tab`** Move the focus to the next/previous field. The focused field's border is highlighted; a dialog with a single field leaves it a no-op.
+- **`Tab`** / **`Shift+Tab`** Move the focus to the next/previous field. The focused field's border is highlighted; a dialog with a single field leaves it a no-op. The task create and edit dialogs cycle Task Content → Description → Project.
 - **Type** In the search dialog, filter all tasks by content as you type
-- **`Left/Right`** With the text field focused, move the cursor in it. With a project selector focused (shown with `◂`/`▸` chevrons around its value), step through its options instead: the task's project in the task create and edit dialogs, or the parent project in the project creation dialog.
-- **`Backspace/Delete`** Edit the text field
+- **`Left/Right`** With a text field focused, move the cursor in it. With a project selector focused (shown with `◂`/`▸` chevrons around its value), step through its options instead: the task's project in the task create and edit dialogs, or the parent project in the project creation dialog.
+- **`Up/Down`** With the Description field focused, move the cursor up/down a line, keeping its column where the line is long enough
+- **`Backspace/Delete`** Edit the focused text field
 - **`y`** In the info and error dialogs, copy their message to the clipboard; `j/k` scrolls a long message and any other key closes them
 - **Mouse** Click a field to move the focus to it; click again on a focused selector's content row, left or right of its middle, to step it backward or forward. Scroll wheel scrolls a long message, same as `j/k`.
 
@@ -93,6 +95,7 @@ The uppercase **`A`**, **`E`** and **`D`** always perform these sidebar actions 
 - **Tasks List (Right)**: Shows tasks for the currently selected sidebar entry
   - Takes remaining width after the sidebar
   - Displays task content, priority, labels, and status
+- **Task Dialogs**: Task Content, then a multi-line Description field (`description_field_height` lines tall, 5 by default), then Project
 - **Focus Highlight**: The focused panel draws its border and title in the accent colour; `Tab` switches it
 - **Help Panel**: Modal overlay accessible with `?` or `h`
 - **Sync Toast**: Sync progress is shown in a corner toast, it does not block the interface

@@ -39,6 +39,7 @@ fn editing_dialog(projects: &[project::Model], task_uuid: Uuid) -> DialogCompone
     dialog.update(Action::ShowDialog(DialogType::TaskEdit {
         task_uuid,
         content: "Buy milk".to_string(),
+        description: None,
         project_uuid: projects[0].uuid,
     }));
     dialog
@@ -57,7 +58,9 @@ fn test_task_edit_arrows_cycle_projects_once_tab_reaches_the_selector() {
     let mut dialog = editing_dialog(&projects, Uuid::new_v4());
     assert_eq!(dialog.selected_task_project_uuid, Some(inbox.uuid));
 
-    // Tab alone just moves focus; the selection is untouched until ←/→.
+    // Tab alone just moves focus; the selection is untouched until ←/→. Two presses:
+    // Content -> Description -> Project.
+    press(&mut dialog, KeyCode::Tab);
     press(&mut dialog, KeyCode::Tab);
     assert_eq!(dialog.selected_task_project_uuid, Some(inbox.uuid));
 
@@ -86,6 +89,8 @@ fn test_task_edit_submits_move_only_when_project_changed() {
 
     let mut untouched = editing_dialog(&projects, task_uuid);
     press(&mut untouched, KeyCode::Tab);
+    press(&mut untouched, KeyCode::Tab);
+    press(&mut untouched, KeyCode::BackTab);
     press(&mut untouched, KeyCode::BackTab);
     match press(&mut untouched, KeyCode::Enter) {
         Action::EditTask { move_to_project, .. } => assert_eq!(move_to_project, None),
@@ -93,6 +98,7 @@ fn test_task_edit_submits_move_only_when_project_changed() {
     }
 
     let mut moved = editing_dialog(&projects, task_uuid);
+    press(&mut moved, KeyCode::Tab);
     press(&mut moved, KeyCode::Tab);
     press(&mut moved, KeyCode::Right);
     match press(&mut moved, KeyCode::Enter) {
@@ -102,7 +108,8 @@ fn test_task_edit_submits_move_only_when_project_changed() {
 }
 
 /// Tab cycles the focus forward through every field the dialog has, and Shift+Tab
-/// backward; both wrap around a 2-field dialog like task creation.
+/// backward; both wrap around the task dialog's 3-field cycle (Content, Description,
+/// Project).
 #[test]
 fn test_tab_and_shift_tab_cycle_focus_through_every_field() {
     let project_uuid = Uuid::new_v4();
@@ -121,12 +128,18 @@ fn test_tab_and_shift_tab_cycle_focus_through_every_field() {
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.cursor_position, 1);
 
-    // Tab reaches the selector; ←/→ now step it instead of moving a text cursor.
+    // Tab reaches Description; typing lands there, not in the content buffer.
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Char('d'));
+    assert_eq!(dialog.description_buffer, "d");
+    assert_eq!(dialog.input_buffer, "ab");
+
+    // A second Tab reaches the selector; ←/→ now step it instead of editing text.
     press(&mut dialog, KeyCode::Tab);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.selected_task_project_uuid, Some(project_uuid));
 
-    // A second Tab wraps back to the text field, with the cursor where it was left (1).
+    // A third Tab wraps back to the text field, with the cursor where it was left (1).
     press(&mut dialog, KeyCode::Tab);
     press(&mut dialog, KeyCode::Char('c'));
     assert_eq!(dialog.input_buffer, "acb");
@@ -191,6 +204,15 @@ fn test_selector_chevrons_only_show_while_focused() {
         "freshly opened dialog has no focused selector, so no chevrons: {lines:?}"
     );
 
+    // Tab once: Description has focus, still no chevrons (it's not a selector).
+    press(&mut dialog, KeyCode::Tab);
+    let lines = rendered_lines(&mut dialog);
+    assert!(
+        !lines.iter().any(|line| line.contains('◂') || line.contains('▸')),
+        "Description focused is not a selector, so still no chevrons: {lines:?}"
+    );
+
+    // Tab again: the selector has focus.
     press(&mut dialog, KeyCode::Tab);
     let lines = rendered_lines(&mut dialog);
     assert!(
@@ -228,6 +250,7 @@ fn test_subtask_creation_submits_with_the_fixed_parent_and_project() {
             content,
             parent_uuid: submitted_parent,
             project_uuid: submitted_project,
+            ..
         } => {
             assert_eq!(content, "Pick 2% milk");
             assert_eq!(submitted_parent, parent_uuid);
@@ -518,6 +541,7 @@ fn test_mouse_click_on_focused_selector_steps_it() {
         default_project_uuid: None,
     }));
     press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Tab);
 
     render(&mut dialog);
     let (row, _, right) = dialog
@@ -661,4 +685,213 @@ fn test_mouse_click_on_single_field_dialog_stays_on_its_only_field() {
 
     press(&mut dialog, KeyCode::Char('x'));
     assert_eq!(dialog.input_buffer, "x");
+}
+
+/// Typing while Description has focus lands in `description_buffer`, not
+/// `input_buffer`; submitting carries it along as the task's description.
+#[test]
+fn test_typing_in_description_field() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    for ch in "Buy milk".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+
+    press(&mut dialog, KeyCode::Tab); // Content -> Description
+    for ch in "2% milk, please".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+
+    assert_eq!(dialog.input_buffer, "Buy milk");
+    assert_eq!(dialog.description_buffer, "2% milk, please");
+
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateTask {
+            content, description, ..
+        } => {
+            assert_eq!(content, "Buy milk");
+            assert_eq!(description, Some("2% milk, please".to_string()));
+        }
+        other => panic!("expected CreateTask, got {other:?}"),
+    }
+}
+
+/// `Shift+Enter` and `Alt+Enter` both insert a newline in the Description field
+/// instead of submitting - the former is the kitty-protocol path, the latter the
+/// fallback for a terminal that can't tell a plain `Enter` from a `Shift`'d one.
+#[test]
+fn test_shift_and_alt_enter_insert_a_newline_in_description() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Tab); // Content -> Description
+
+    for ch in "line one".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    let action = dialog.handle_key_events(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    assert!(matches!(action, Action::None), "Shift+Enter must not submit the form");
+    for ch in "line two".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    let action = dialog.handle_key_events(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+    assert!(matches!(action, Action::None), "Alt+Enter must not submit the form");
+    for ch in "line three".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+
+    assert_eq!(dialog.description_buffer, "line one\nline two\nline three");
+}
+
+/// `↑`/`↓` move the Description cursor by a line, preserving the column where the
+/// target line is long enough and clamping it otherwise.
+#[test]
+fn test_up_and_down_move_the_description_cursor_across_lines() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Tab); // Content -> Description
+
+    for ch in "abcd".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    dialog.handle_key_events(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    for ch in "xy".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    // Cursor sits after "xy" on the second (shorter) line.
+    assert_eq!(dialog.description_buffer, "abcd\nxy");
+    assert_eq!(dialog.description_cursor, 7);
+
+    press(&mut dialog, KeyCode::Up);
+    // Column 2 on "abcd" puts the cursor right after "ab".
+    press(&mut dialog, KeyCode::Char('Z'));
+    assert_eq!(dialog.description_buffer, "abZcd\nxy");
+
+    press(&mut dialog, KeyCode::Down);
+    press(&mut dialog, KeyCode::Char('!'));
+    assert_eq!(dialog.description_buffer, "abZcd\nxy!");
+}
+
+/// Tab's cycle in the task dialog runs Content -> Description -> Project -> Content,
+/// landing on every field exactly once per lap.
+#[test]
+fn test_tab_cycle_passes_through_description() {
+    let work = project_model(Uuid::new_v4(), "Work", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![work], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    // Content: typing lands in input_buffer.
+    press(&mut dialog, KeyCode::Char('a'));
+    assert_eq!(dialog.input_buffer, "a");
+
+    // Description: typing lands in description_buffer.
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Char('b'));
+    assert_eq!(dialog.description_buffer, "b");
+
+    // Project: ←/→ steps the selector instead of typing anywhere.
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Right);
+    assert!(dialog.selected_task_project_uuid.is_some());
+
+    // Back to Content, lap complete.
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Char('c'));
+    assert_eq!(dialog.input_buffer, "ac");
+}
+
+/// Clicking the Description field moves the keyboard focus there, same as clicking any
+/// other field.
+#[test]
+fn test_mouse_click_on_description_field_focuses_it() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+
+    render(&mut dialog);
+    let description_rect = dialog.hit_areas.description.expect("task creation has a description field");
+    let (column, row) = field_center(description_rect);
+    click(&mut dialog, column, row);
+
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(dialog.description_buffer, "x");
+    assert_eq!(dialog.input_buffer, "");
+}
+
+/// Creating a task with the Description field left empty sends `None`, not `Some("")` -
+/// the same "never touched" semantics as every other optional field.
+#[test]
+fn test_empty_description_on_creation_sends_none() {
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::TaskCreation {
+        default_project_uuid: None,
+    }));
+    press(&mut dialog, KeyCode::Char('x'));
+
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateTask { description, .. } => assert_eq!(description, None),
+        other => panic!("expected CreateTask, got {other:?}"),
+    }
+}
+
+/// Editing a task down to an empty description sends `Some("")`, an explicit clear -
+/// distinct from never having touched the field, which would send `None` and leave the
+/// task's existing description alone.
+#[test]
+fn test_clearing_description_on_edit_sends_explicit_empty_string() {
+    let project_uuid = Uuid::new_v4();
+    let projects = vec![project_model(project_uuid, "Work", false)];
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(projects, Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskEdit {
+        task_uuid: Uuid::new_v4(),
+        content: "Buy milk".to_string(),
+        description: Some("2% milk".to_string()),
+        project_uuid,
+    }));
+    assert_eq!(dialog.description_buffer, "2% milk");
+
+    // Move focus to Description, then erase the whole thing.
+    press(&mut dialog, KeyCode::Tab);
+    for _ in 0.."2% milk".chars().count() {
+        press(&mut dialog, KeyCode::Backspace);
+    }
+    assert_eq!(dialog.description_buffer, "");
+
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::EditTask { description, .. } => assert_eq!(description, Some(String::new())),
+        other => panic!("expected EditTask, got {other:?}"),
+    }
+}
+
+/// Editing a task without touching the Description field at all must not send a
+/// description update, even though it was pre-populated from the task - `None` means
+/// "leave it alone", distinct from an explicit clear.
+#[test]
+fn test_editing_without_touching_description_sends_none() {
+    let project_uuid = Uuid::new_v4();
+    let projects = vec![project_model(project_uuid, "Work", false)];
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(projects, Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::TaskEdit {
+        task_uuid: Uuid::new_v4(),
+        content: "Buy milk".to_string(),
+        description: Some("2% milk".to_string()),
+        project_uuid,
+    }));
+    press(&mut dialog, KeyCode::Char('!')); // Edit the content, not the description.
+
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::EditTask { description, .. } => assert_eq!(description, None),
+        other => panic!("expected EditTask, got {other:?}"),
+    }
 }
