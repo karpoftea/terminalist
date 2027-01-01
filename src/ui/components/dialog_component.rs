@@ -91,9 +91,9 @@ pub struct DialogComponent {
     pub labels: Vec<label::Model>,
     pub tasks: Vec<task::Model>,
     pub selected_project_index: usize,
-    pub selected_parent_project_index: Option<usize>, // For project creation parent selection
-    pub selected_task_project_uuid: Option<Uuid>,     // Selected project in the task dialog (None = Inbox)
-    pub task_project_touched: bool,                   // Track if the user stepped the project with ←/→
+    pub selected_parent_project_uuid: Option<Uuid>, // Selected parent in project creation (None = Root Project)
+    pub selected_task_project_uuid: Option<Uuid>,   // Selected project in the task dialog (None = Inbox)
+    pub task_project_touched: bool,                 // Track if the user stepped the project with ←/→
     /// Which field `Tab`/`Shift+Tab`/text input currently target. Reset to `Text`
     /// whenever a dialog opens.
     focused_field: DialogField,
@@ -135,7 +135,7 @@ impl DialogComponent {
             labels: Vec::new(),
             tasks: Vec::new(),
             selected_project_index: 0,
-            selected_parent_project_index: None,
+            selected_parent_project_uuid: None,
             selected_task_project_uuid: None, // No project selected initially (Inbox)
             task_project_touched: false,      // User hasn't stepped the project with ←/→ yet
             focused_field: DialogField::Text,
@@ -292,22 +292,11 @@ impl DialogComponent {
                     Action::None
                 }
             }
-            Some(DialogType::ProjectCreation) => {
+            Some(DialogType::ProjectCreation { .. }) => {
                 if !self.input_buffer.is_empty() {
-                    let parent_uuid = if let Some(parent_index) = self.selected_parent_project_index {
-                        let parent_candidates = self.get_parent_candidates();
-                        if parent_index < parent_candidates.len() {
-                            Some(parent_candidates[parent_index].uuid)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
                     let action = Action::CreateProject {
                         name: self.input_buffer.clone(),
-                        parent_uuid,
+                        parent_uuid: self.selected_parent_project_uuid,
                     };
                     self.clear_dialog();
                     action
@@ -380,7 +369,7 @@ impl DialogComponent {
         self.description_cursor = 0;
         self.description_scroll = 0;
         self.selected_project_index = 0;
-        self.selected_parent_project_index = None;
+        self.selected_parent_project_uuid = None;
         self.selected_task_project_uuid = None; // Reset to Inbox for task creation
         self.task_project_touched = false; // Reset selector-touched flag
         self.focused_field = DialogField::Text;
@@ -400,7 +389,7 @@ impl DialogComponent {
             // A subtask's project is inherited from its parent, so there is no selector
             // to cycle to - but it still has a description.
             Some(DialogType::SubtaskCreation { .. }) => &[DialogField::Text, DialogField::Description],
-            Some(DialogType::ProjectCreation) => &[DialogField::Text, DialogField::Selector],
+            Some(DialogType::ProjectCreation { .. }) => &[DialogField::Text, DialogField::Selector],
             _ => &[DialogField::Text],
         }
     }
@@ -503,6 +492,13 @@ impl DialogComponent {
             .and_then(|uuid| self.get_task_projects().iter().position(|p| p.uuid == uuid))
     }
 
+    /// Index of the selected parent project within `get_parent_candidates()` (None = Root
+    /// Project).
+    fn selected_parent_index(&self) -> Option<usize> {
+        self.selected_parent_project_uuid
+            .and_then(|uuid| self.get_parent_candidates().iter().position(|p| p.uuid == uuid))
+    }
+
     fn render_project_creation_dialog(&mut self, f: &mut Frame, area: Rect) {
         let parent_candidates = self.get_parent_candidates();
         self.hit_areas = project_dialogs::render_project_creation_dialog(
@@ -511,7 +507,7 @@ impl DialogComponent {
             &self.input_buffer,
             self.cursor_position,
             &parent_candidates,
-            self.selected_parent_project_index,
+            self.selected_parent_index(),
             self.is_focused(DialogField::Text),
             &self.theme,
         );
@@ -871,12 +867,11 @@ impl DialogComponent {
                     .and_then(|uuid| uuids.iter().position(|candidate| *candidate == uuid));
                 self.selected_task_project_uuid = cycle(current, uuids.len(), backward).map(|next| uuids[next]);
             }
-            Some(DialogType::ProjectCreation) => {
-                self.selected_parent_project_index = cycle(
-                    self.selected_parent_project_index,
-                    self.get_parent_candidates().len(),
-                    backward,
-                );
+            // Creating: "None (Root Project)" is the "none" slot at the end of the cycle.
+            Some(DialogType::ProjectCreation { .. }) => {
+                let uuids: Vec<Uuid> = self.get_parent_candidates().iter().map(|project| project.uuid).collect();
+                let current = self.selected_parent_index();
+                self.selected_parent_project_uuid = cycle(current, uuids.len(), backward).map(|next| uuids[next]);
             }
             _ => {}
         }
@@ -1088,6 +1083,14 @@ impl Component for DialogComponent {
                             log::info!("Dialog opened with no default project (inbox)");
                         }
                     }
+                    DialogType::ProjectCreation { default_parent_uuid } => {
+                        self.input_buffer.clear();
+                        self.cursor_position = 0;
+                        // Preselect the project under the sidebar cursor as the parent, if
+                        // it's actually a valid candidate (not deleted in the meantime).
+                        self.selected_parent_project_uuid = default_parent_uuid
+                            .filter(|uuid| self.get_parent_candidates().iter().any(|p| &p.uuid == uuid));
+                    }
                     DialogType::TaskSearch => {
                         self.input_buffer.clear();
                         self.cursor_position = 0;
@@ -1134,7 +1137,7 @@ impl Component for DialogComponent {
                     self.render_subtask_creation_dialog(f, rect, &parent_content);
                 }
                 DialogType::TaskEdit { .. } => self.render_task_edit_dialog(f, rect),
-                DialogType::ProjectCreation => {
+                DialogType::ProjectCreation { .. } => {
                     self.render_project_creation_dialog(f, rect);
                 }
                 DialogType::ProjectEdit { .. } => {
