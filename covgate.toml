@@ -1,0 +1,7 @@
+# Diff-coverage policy for covgate (https://github.com/jesse-black/covgate).
+#
+# Gates the lines and regions a change actually touches, not the whole
+# project — see docs/DEVELOPMENT.md for the project-wide floor instead.
+[[gates]]
+fail-under-lines = 80
+fail-under-regions = 80

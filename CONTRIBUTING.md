@@ -12,8 +12,9 @@ Thanks for taking the time to contribute!
 1. Create a feature branch
 2. Run format and lint: `cargo fmt && cargo clippy -- -D warnings`
 3. Run tests: `cargo test`
-4. Build locally: `cargo build --release`
-5. Open a PR with a clear title and description
+4. Check coverage: `scripts/coverage.sh` (see [Coverage](docs/DEVELOPMENT.md#coverage))
+5. Build locally: `cargo build --release`
+6. Open a PR with a clear title and description
 
 ## Commit style
 
@@ -26,6 +27,7 @@ Thanks for taking the time to contribute!
 - [ ] Code formatted (`cargo fmt`)
 - [ ] Lints pass (`cargo clippy -- -D warnings`)
 - [ ] Tests pass (`cargo test`)
+- [ ] Diff coverage meets the threshold (`scripts/coverage.sh --check`)
 - [ ] Updated docs/README if behavior or flags changed
 
 ## Running
