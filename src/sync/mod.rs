@@ -205,6 +205,17 @@ impl SyncService {
     async fn perform_sync(&self) -> Result<SyncStatus> {
         info!("🔄 Starting sync process...");
 
+        // Tell the backend about tasks deleted locally since the last sync, before
+        // fetching: the fetch below is a full snapshot, and store_tasks_batch resets
+        // is_deleted on every row it touches, so a pending deletion not yet pushed
+        // would otherwise come back to life the moment the fetch lands.
+        if let Err(e) = self.push_pending_deletions().await {
+            error!("❌ Failed to push pending task deletions: {e}");
+            return Ok(SyncStatus::Error {
+                message: format!("Failed to push pending task deletions: {e}"),
+            });
+        }
+
         // One backend, four requests in flight at once. Each arm below keeps its own error
         // handling, sections included: it degrades to an empty Vec instead of failing the sync.
         let backend = self.get_backend().await?;
@@ -298,5 +309,212 @@ impl SyncService {
     /// Returns `SyncStatus::Error` if any part of the sync process fails.
     pub async fn force_sync(&self) -> Result<SyncStatus> {
         self.sync().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{
+        Backend, BackendError, BackendLabel, BackendProject, BackendSection, BackendTask, CreateLabelArgs,
+        CreateProjectArgs, CreateTaskArgs, UpdateLabelArgs, UpdateProjectArgs, UpdateTaskArgs,
+    };
+    use crate::entities::{backend, project, task};
+    use crate::repositories::TaskRepository;
+    use sea_orm::{ActiveValue, EntityTrait};
+    use std::path::PathBuf;
+
+    /// A backend with empty fetches, whose `delete_task` answers with
+    /// `delete_task_result` (success by default) and records every call.
+    struct FakeBackend {
+        delete_task_result: std::sync::Mutex<Option<Result<(), BackendError>>>,
+        deleted_remote_ids: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeBackend {
+        fn new() -> Self {
+            Self {
+                delete_task_result: std::sync::Mutex::new(None),
+                deleted_remote_ids: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Backend for FakeBackend {
+        async fn fetch_projects(&self) -> Result<Vec<BackendProject>, BackendError> {
+            Ok(Vec::new())
+        }
+        async fn fetch_tasks(&self) -> Result<Vec<BackendTask>, BackendError> {
+            Ok(Vec::new())
+        }
+        async fn fetch_labels(&self) -> Result<Vec<BackendLabel>, BackendError> {
+            Ok(Vec::new())
+        }
+        async fn fetch_sections(&self) -> Result<Vec<BackendSection>, BackendError> {
+            Ok(Vec::new())
+        }
+        async fn create_project(&self, _args: CreateProjectArgs) -> Result<BackendProject, BackendError> {
+            unimplemented!()
+        }
+        async fn update_project(
+            &self,
+            _remote_id: &str,
+            _args: UpdateProjectArgs,
+        ) -> Result<BackendProject, BackendError> {
+            unimplemented!()
+        }
+        async fn delete_project(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn create_task(&self, _args: CreateTaskArgs) -> Result<BackendTask, BackendError> {
+            unimplemented!()
+        }
+        async fn update_task(&self, _remote_id: &str, _args: UpdateTaskArgs) -> Result<BackendTask, BackendError> {
+            unimplemented!()
+        }
+        async fn move_task(&self, _remote_id: &str, _project_remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn delete_task(&self, remote_id: &str) -> Result<(), BackendError> {
+            self.deleted_remote_ids.lock().unwrap().push(remote_id.to_string());
+            match self.delete_task_result.lock().unwrap().take() {
+                Some(result) => result,
+                None => Ok(()),
+            }
+        }
+        async fn complete_task(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn reopen_task(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+        async fn create_label(&self, _args: CreateLabelArgs) -> Result<BackendLabel, BackendError> {
+            unimplemented!()
+        }
+        async fn update_label(&self, _remote_id: &str, _args: UpdateLabelArgs) -> Result<BackendLabel, BackendError> {
+            unimplemented!()
+        }
+        async fn delete_label(&self, _remote_id: &str) -> Result<(), BackendError> {
+            unimplemented!()
+        }
+    }
+
+    /// A sync service over a throwaway database, with one project and one task already
+    /// cached, wired to a `FakeBackend` whose `delete_task` answers with `delete_task_result`.
+    async fn test_service(
+        label: &str,
+        delete_task_result: Option<Result<(), BackendError>>,
+    ) -> (PathBuf, Arc<Mutex<LocalStorage>>, SyncService, Uuid) {
+        let db_path = std::env::temp_dir().join(format!("terminalist-{label}-{}.db", Uuid::new_v4()));
+        let storage = LocalStorage::new_at(db_path.clone()).await.unwrap();
+
+        let backend_uuid = Uuid::new_v4();
+        let project_uuid = Uuid::new_v4();
+        let task_uuid = Uuid::new_v4();
+
+        backend::Entity::insert(backend::ActiveModel {
+            uuid: ActiveValue::Set(backend_uuid),
+            backend_type: ActiveValue::Set("test".to_string()),
+            name: ActiveValue::Set("Test".to_string()),
+            credentials: ActiveValue::Set("{}".to_string()),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        project::Entity::insert(project::ActiveModel {
+            uuid: ActiveValue::Set(project_uuid),
+            backend_uuid: ActiveValue::Set(backend_uuid),
+            remote_id: ActiveValue::Set("p1".to_string()),
+            name: ActiveValue::Set("Project".to_string()),
+            is_favorite: ActiveValue::Set(false),
+            is_inbox_project: ActiveValue::Set(false),
+            order_index: ActiveValue::Set(0),
+            parent_uuid: ActiveValue::Set(None),
+            is_deleted: ActiveValue::Set(false),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        task::Entity::insert(task::ActiveModel {
+            uuid: ActiveValue::Set(task_uuid),
+            backend_uuid: ActiveValue::Set(backend_uuid),
+            remote_id: ActiveValue::Set("t1".to_string()),
+            content: ActiveValue::Set("Task".to_string()),
+            description: ActiveValue::Set(None),
+            project_uuid: ActiveValue::Set(project_uuid),
+            section_uuid: ActiveValue::Set(None),
+            parent_uuid: ActiveValue::Set(None),
+            priority: ActiveValue::Set(1),
+            order_index: ActiveValue::Set(0),
+            due_date: ActiveValue::Set(None),
+            due_datetime: ActiveValue::Set(None),
+            is_recurring: ActiveValue::Set(false),
+            deadline: ActiveValue::Set(None),
+            duration: ActiveValue::Set(None),
+            is_completed: ActiveValue::Set(false),
+            is_deleted: ActiveValue::Set(true),
+        })
+        .exec(&storage.conn)
+        .await
+        .unwrap();
+
+        let storage = Arc::new(Mutex::new(storage));
+        let fake_backend = FakeBackend::new();
+        *fake_backend.delete_task_result.lock().unwrap() = delete_task_result;
+        let service =
+            SyncService::new_for_test_with_backend(storage.clone(), backend_uuid, Box::new(fake_backend)).await;
+
+        (db_path, storage, service, task_uuid)
+    }
+
+    async fn teardown(db_path: PathBuf, storage: Arc<Mutex<LocalStorage>>) {
+        storage.lock().await.conn.clone().close().await.unwrap();
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    /// A pending deletion pushed successfully lets the rest of the sync proceed, and the
+    /// (now backend-less) task is gone from the next fetch, so the snapshot drops the row.
+    #[tokio::test]
+    async fn sync_pushes_pending_deletions_then_proceeds() {
+        let (db_path, storage, service, task_uuid) = test_service("sync-pushes-deletions", None).await;
+
+        let status = service.sync().await.unwrap();
+        assert!(matches!(status, SyncStatus::Success));
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid).await.unwrap();
+        teardown(db_path, storage).await;
+
+        assert!(
+            stored.is_none(),
+            "a deletion pushed and then absent from the fetch must be dropped by the snapshot"
+        );
+    }
+
+    /// A backend failure pushing a pending deletion aborts the sync before the fetch, so
+    /// store_tasks_batch never gets the chance to reset is_deleted back to false.
+    #[tokio::test]
+    async fn sync_aborts_when_a_pending_deletion_fails_to_push() {
+        let (db_path, storage, service, task_uuid) = test_service(
+            "sync-aborts-on-failed-delete",
+            Some(Err(BackendError::Network("offline".to_string()))),
+        )
+        .await;
+
+        let status = service.sync().await.unwrap();
+        assert!(matches!(status, SyncStatus::Error { .. }));
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("task is still cached");
+        teardown(db_path, storage).await;
+
+        assert!(
+            stored.is_deleted,
+            "the flag must survive so the deletion is retried on the next sync"
+        );
     }
 }

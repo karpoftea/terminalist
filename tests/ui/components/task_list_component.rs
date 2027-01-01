@@ -164,6 +164,59 @@ fn test_select_task_re_anchors_the_cursor_after_a_reload() {
     assert_eq!(component.get_selected_task().map(|task| task.uuid), Some(second_uuid));
 }
 
+/// Marking a task for deletion (or completing it) must not move its row: the component
+/// renders tasks in whatever order it is given, so this is really a test that the order
+/// it is given does not change around a status flip. The ordering itself (no longer
+/// keyed on `is_deleted`/`is_completed`) lives in `repositories::TaskRepository` and
+/// `entities::task::Entity`'s SQL, exercised separately in `src/repositories/task.rs`.
+#[test]
+fn a_deleted_or_completed_task_keeps_its_row() {
+    let project_uuid = Uuid::new_v4();
+    let first = task_model(project_uuid, None, "first");
+    let mut second = task_model(project_uuid, None, "second");
+    let third = task_model(project_uuid, None, "third");
+    let projects = vec![project_model(project_uuid)];
+
+    let mut component = TaskListComponent::new();
+    component.update_data(
+        vec![first.clone(), second.clone(), third.clone()],
+        Vec::new(),
+        projects.clone(),
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+    assert_eq!(rendered_task_contents(&component), vec!["first", "second", "third"]);
+
+    second.is_deleted = true;
+    component.update_data(
+        vec![first.clone(), second.clone(), third.clone()],
+        Vec::new(),
+        projects.clone(),
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+    assert_eq!(
+        rendered_task_contents(&component),
+        vec!["first", "second", "third"],
+        "a deleted task must stay on its row, not sort to the end"
+    );
+
+    second.is_deleted = false;
+    second.is_completed = true;
+    component.update_data(
+        vec![first, second, third],
+        Vec::new(),
+        projects,
+        Vec::new(),
+        SidebarSelection::Project(project_uuid),
+    );
+    assert_eq!(
+        rendered_task_contents(&component),
+        vec!["first", "second", "third"],
+        "a completed task must stay on its row too"
+    );
+}
+
 fn press(component: &mut TaskListComponent, code: KeyCode) {
     component.handle_key_events(KeyEvent::new(code, KeyModifiers::NONE));
 }

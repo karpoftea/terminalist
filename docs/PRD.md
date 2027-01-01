@@ -94,7 +94,7 @@ Terminalist is a high-performance terminal user interface (TUI) application for 
 - **FR-004**: Users can delete tasks with confirmation dialog
 - **FR-005**: Users can navigate tasks using j/k keys (down/up)
 - **FR-006**: Tasks display priority badges (P0-P3) and label badges
-- **FR-007**: Tasks are sorted by status (pending → completed → deleted)
+- **FR-007**: Tasks keep their position in the list when completed or marked for deletion; ordering is by `order_index` alone, not by status
 
 #### 3.1.2 Project Management
 - **FR-008**: Users can view hierarchical project structure

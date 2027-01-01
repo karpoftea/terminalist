@@ -275,7 +275,7 @@ impl SyncService {
         let mut task_labels_map: Vec<(Uuid, Vec<String>)> = Vec::new();
 
         // First pass: Upsert all tasks without parent_uuid relationships
-        for backend_task in tasks {
+        for (order_index, backend_task) in tasks.iter().enumerate() {
             let label_names = backend_task.labels.clone();
 
             // Look up local project UUID from remote project_id
@@ -308,7 +308,10 @@ impl SyncService {
                 section_uuid: ActiveValue::Set(section_uuid),
                 parent_uuid: ActiveValue::Set(None),
                 priority: ActiveValue::Set(backend_task.priority),
-                order_index: ActiveValue::Set(backend_task.order_index),
+                // Todoist API v1 dropped the order field, so `backend_task.order_index` is
+                // always 0 (see `backend/todoist.rs`). The snapshot's own position is the
+                // only ordering signal left, and it matches Todoist's own task order.
+                order_index: ActiveValue::Set(order_index as i32),
                 due_date: ActiveValue::Set(backend_task.due_date.clone()),
                 due_datetime: ActiveValue::Set(backend_task.due_datetime.clone()),
                 is_recurring: ActiveValue::Set(backend_task.is_recurring),
