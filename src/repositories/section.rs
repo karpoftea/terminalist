@@ -32,16 +32,4 @@ impl SectionRepository {
             .one(conn)
             .await?)
     }
-
-    /// Look up remote_id from local section UUID.
-    pub async fn get_remote_id<C>(conn: &C, uuid: &Uuid) -> Result<Option<String>>
-    where
-        C: ConnectionTrait,
-    {
-        Ok(section::Entity::find()
-            .filter(section::Column::Uuid.eq(*uuid))
-            .one(conn)
-            .await?
-            .map(|s| s.remote_id))
-    }
 }

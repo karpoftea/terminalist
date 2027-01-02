@@ -89,34 +89,29 @@ impl ActiveModelBehavior for ActiveModel {}
 
 impl Entity {
     /// Scope for overdue tasks (due before today)
-    /// Orders by: deleted status, completion status, due date
+    /// Orders by: due date. Deleting or completing a task must not move its
+    /// row, so neither status is a sort key here.
     pub fn overdue(today: &str) -> Select<Entity> {
         Self::find()
             .filter(Column::DueDate.is_not_null())
             .filter(Column::DueDate.lt(today))
-            .order_by_asc(Column::IsDeleted)
-            .order_by_asc(Column::IsCompleted)
             .order_by_asc(Column::DueDate)
     }
 
     /// Scope for tasks due today
-    /// Orders by: deleted status, completion status, order index
+    /// Orders by: order index. Deleting or completing a task must not move its
+    /// row, so neither status is a sort key here.
     pub fn due_today(today: &str) -> Select<Entity> {
-        Self::find()
-            .filter(Column::DueDate.eq(today))
-            .order_by_asc(Column::IsDeleted)
-            .order_by_asc(Column::IsCompleted)
-            .order_by_asc(Column::OrderIndex)
+        Self::find().filter(Column::DueDate.eq(today)).order_by_asc(Column::OrderIndex)
     }
 
     /// Scope for tasks due in a date range
-    /// Orders by: deleted status, completion status, due date
+    /// Orders by: due date. Deleting or completing a task must not move its
+    /// row, so neither status is a sort key here.
     pub fn due_between(start: &str, end: &str) -> Select<Entity> {
         Self::find()
             .filter(Column::DueDate.gte(start))
             .filter(Column::DueDate.lt(end))
-            .order_by_asc(Column::IsDeleted)
-            .order_by_asc(Column::IsCompleted)
             .order_by_asc(Column::DueDate)
     }
 }

@@ -1,5 +1,5 @@
 use crate::entities::task;
-use crate::repositories::{ProjectRepository, SectionRepository, TaskRepository};
+use crate::repositories::{ProjectRepository, TaskRepository};
 use crate::sync::SyncService;
 use crate::utils::datetime;
 use anyhow::Result;
@@ -187,6 +187,13 @@ impl SyncService {
             None
         };
 
+        // The backend no longer reports a real order (Todoist API v1 dropped the field,
+        // so `backend_task.order_index` is always 0), and `order_index` is otherwise
+        // derived from snapshot position. Appending after the current last task keeps
+        // a freshly created one at the bottom instead of jumping to the top; the next
+        // sync renumbers it properly.
+        let order_index = TaskRepository::get_max_order_index(&txn, &self.backend_uuid).await? + 1;
+
         let local_task = task::ActiveModel {
             uuid: ActiveValue::Set(Uuid::new_v4()),
             backend_uuid: ActiveValue::Set(self.backend_uuid),
@@ -197,7 +204,7 @@ impl SyncService {
             section_uuid: ActiveValue::Set(section_uuid),
             parent_uuid: ActiveValue::Set(parent_uuid),
             priority: ActiveValue::Set(backend_task.priority),
-            order_index: ActiveValue::Set(backend_task.order_index),
+            order_index: ActiveValue::Set(order_index),
             due_date: ActiveValue::Set(backend_task.due_date),
             due_datetime: ActiveValue::Set(backend_task.due_datetime),
             is_recurring: ActiveValue::Set(backend_task.is_recurring),
@@ -389,24 +396,19 @@ impl SyncService {
         Ok(())
     }
 
-    /// Permanently deletes a task via the remote backend and removes it from local storage.
+    /// Marks a task as deleted locally, without telling the backend yet.
     ///
-    /// This method performs a hard delete of the task remotely, soft delete locally.
-    /// The task will be permanently removed and cannot be recovered.
+    /// Deletion is deferred to the next sync (see `SyncService::push_pending_deletions`),
+    /// which is what lets `restore_task` undo it by simply clearing the flag: nothing
+    /// was sent to the backend for it to recreate. The row is never touched, so it
+    /// keeps its place in the list instead of sorting to the bottom.
     ///
     /// # Arguments
     /// * `task_uuid` - The local UUID of the task to delete
     ///
     /// # Errors
-    /// Returns an error if the backend call fails or local storage update fails
+    /// Returns an error if local storage access fails
     pub async fn delete_task(&self, task_uuid: &Uuid) -> Result<()> {
-        // Look up the task's remote_id for backend call
-        let remote_id = self.get_task_remote_id(task_uuid).await?;
-
-        // Delete the task via backend using remote_id
-        self.get_backend().await?.delete_task(&remote_id).await?;
-
-        // Then mark as deleted in local storage (soft deletion)
         let storage = self.storage.lock().await;
 
         if let Some(task) = TaskRepository::get_by_id(&storage.conn, task_uuid).await? {
@@ -418,8 +420,12 @@ impl SyncService {
         Ok(())
     }
 
-    /// Restore a soft-deleted or completed task via the remote backend and locally
-    /// For completed tasks, reopens them. For deleted tasks, recreates them via backend.
+    /// Restore a soft-deleted or completed task locally.
+    ///
+    /// For completed tasks, reopens them via the backend. For deleted tasks, the
+    /// backend was never told about the deletion (see `delete_task`), so restoring
+    /// is just clearing the local flag: no backend call, no new row, no jump to the
+    /// bottom of the list.
     pub async fn restore_task(&self, task_id: &Uuid) -> Result<()> {
         // First, get the task from local storage to check its state
         let storage = self.storage.lock().await;
@@ -428,109 +434,9 @@ impl SyncService {
             .ok_or_else(|| anyhow::anyhow!("Task not found in local storage: {}", task_id))?;
 
         if task.is_deleted {
-            // For deleted tasks, we need to recreate them via backend
-            // Look up remote IDs before dropping storage lock
-            let remote_project_id = ProjectRepository::get_remote_id(&storage.conn, &task.project_uuid).await?;
-            let remote_section_id = if let Some(section_uuid) = &task.section_uuid {
-                SectionRepository::get_remote_id(&storage.conn, section_uuid).await?
-            } else {
-                None
-            };
-            let remote_parent_id = if let Some(parent_uuid) = &task.parent_uuid {
-                Some(TaskRepository::get_remote_id(&storage.conn, parent_uuid).await?)
-            } else {
-                None
-            };
-
-            drop(storage); // Release the lock before API call
-
-            // Create the task again via backend
-            let task_args = crate::backend::CreateTaskArgs {
-                content: task.content.clone(),
-                description: task.description.clone().filter(|d| !d.is_empty()),
-                project_remote_id: remote_project_id,
-                section_remote_id: remote_section_id,
-                parent_remote_id: remote_parent_id,
-                priority: Some(task.priority),
-                due_date: task.due_date.clone(),
-                due_datetime: task.due_datetime.clone(),
-                duration: task.duration.clone(),
-                labels: Vec::new(), // Labels will be synced separately
-            };
-
-            let new_task = self.get_backend().await?.create_task(task_args).await?;
-
-            // Update local storage: remove the old soft-deleted task and add the new one
-            let storage = self.storage.lock().await;
-
-            // Hard delete the old soft-deleted task
-            if let Some(old_task) = TaskRepository::get_by_id(&storage.conn, task_id).await? {
-                TaskRepository::delete(&storage.conn, old_task).await?;
-            }
-
-            // Store the new task (reuse the single task upsert logic)
-            let txn = storage.conn.begin().await?;
-
-            let project_uuid =
-                Self::lookup_project_uuid(&txn, &self.backend_uuid, &new_task.project_remote_id, "task restore")
-                    .await?;
-
-            let section_uuid =
-                Self::lookup_section_uuid(&txn, &self.backend_uuid, new_task.section_remote_id.as_ref()).await?;
-
-            let parent_uuid = if let Some(remote_parent_id) = &new_task.parent_remote_id {
-                TaskRepository::get_by_remote_id(&txn, &self.backend_uuid, remote_parent_id)
-                    .await?
-                    .map(|t| t.uuid)
-            } else {
-                None
-            };
-
-            let local_task = task::ActiveModel {
-                uuid: ActiveValue::Set(Uuid::new_v4()),
-                backend_uuid: ActiveValue::Set(self.backend_uuid),
-                remote_id: ActiveValue::Set(new_task.remote_id),
-                content: ActiveValue::Set(new_task.content),
-                description: ActiveValue::Set(new_task.description),
-                project_uuid: ActiveValue::Set(project_uuid),
-                section_uuid: ActiveValue::Set(section_uuid),
-                parent_uuid: ActiveValue::Set(parent_uuid),
-                priority: ActiveValue::Set(new_task.priority),
-                order_index: ActiveValue::Set(new_task.order_index),
-                due_date: ActiveValue::Set(new_task.due_date),
-                due_datetime: ActiveValue::Set(new_task.due_datetime),
-                is_recurring: ActiveValue::Set(new_task.is_recurring),
-                deadline: ActiveValue::Set(new_task.deadline),
-                duration: ActiveValue::Set(new_task.duration),
-                is_completed: ActiveValue::Set(new_task.is_completed),
-                is_deleted: ActiveValue::Set(false),
-            };
-
-            use sea_orm::sea_query::OnConflict;
-            let mut insert = task::Entity::insert(local_task);
-            insert = insert.on_conflict(
-                OnConflict::columns([task::Column::BackendUuid, task::Column::RemoteId])
-                    .update_columns([
-                        task::Column::Content,
-                        task::Column::Description,
-                        task::Column::ProjectUuid,
-                        task::Column::SectionUuid,
-                        task::Column::ParentUuid,
-                        task::Column::Priority,
-                        task::Column::OrderIndex,
-                        task::Column::DueDate,
-                        task::Column::DueDatetime,
-                        task::Column::IsRecurring,
-                        task::Column::Deadline,
-                        task::Column::Duration,
-                        task::Column::IsCompleted,
-                        task::Column::IsDeleted,
-                    ])
-                    .to_owned(),
-            );
-            insert.exec(&txn).await?;
-
-            txn.commit().await?;
+            let mut active_model: task::ActiveModel = task.into_active_model();
+            active_model.is_deleted = ActiveValue::Set(false);
+            TaskRepository::update(&storage.conn, active_model).await?;
         } else {
             // For completed tasks, just reopen them
             let remote_id = task.remote_id.clone();
@@ -544,6 +450,42 @@ impl SyncService {
                 let mut active_model: task::ActiveModel = task.into_active_model();
                 active_model.is_completed = ActiveValue::Set(false);
                 TaskRepository::update(&storage.conn, active_model).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Pushes every locally soft-deleted task to the backend.
+    ///
+    /// Called at the start of each sync, before the fetch: the snapshot that follows
+    /// hard-deletes rows the backend no longer returns, which is what finally clears a
+    /// task pushed here. A pending deletion has to actually reach the backend first, or
+    /// the fetch would otherwise revive it (`store_tasks_batch` resets `is_deleted` on
+    /// every row it touches).
+    ///
+    /// A task already gone from the backend (`BackendError::NotFound`) is treated as
+    /// done. Any other error aborts here and leaves the flag set, so the deletion is
+    /// retried on the next sync instead of being silently dropped.
+    ///
+    /// # Errors
+    /// Returns an error if local storage access fails, or if the backend rejects a
+    /// deletion for a reason other than the task already being gone.
+    pub(crate) async fn push_pending_deletions(&self) -> Result<()> {
+        let pending = {
+            let storage = self.storage.lock().await;
+            TaskRepository::get_pending_deletions(&storage.conn, &self.backend_uuid).await?
+        };
+
+        if pending.is_empty() {
+            return Ok(());
+        }
+
+        let backend = self.get_backend().await?;
+        for task in pending {
+            match backend.delete_task(&task.remote_id).await {
+                Ok(()) | Err(crate::backend::BackendError::NotFound(_)) => {}
+                Err(e) => return Err(e.into()),
             }
         }
 
@@ -565,9 +507,23 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
-    /// A backend that reports a canned task back from `update_task` and panics on everything else.
+    /// A backend that reports a canned task back from `update_task`, records every
+    /// `delete_task` call and answers it with `delete_task_result`, and panics on
+    /// anything else.
     struct FakeBackend {
         reported: BackendTask,
+        delete_task_result: Arc<std::sync::Mutex<Vec<Result<(), BackendError>>>>,
+        deleted_remote_ids: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl FakeBackend {
+        fn new(reported: BackendTask) -> Self {
+            Self {
+                reported,
+                delete_task_result: Arc::new(std::sync::Mutex::new(Vec::new())),
+                deleted_remote_ids: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -616,8 +572,16 @@ mod tests {
             unimplemented!()
         }
 
-        async fn delete_task(&self, _remote_id: &str) -> Result<(), BackendError> {
-            unimplemented!()
+        async fn delete_task(&self, remote_id: &str) -> Result<(), BackendError> {
+            self.deleted_remote_ids.lock().unwrap().push(remote_id.to_string());
+            // Queued results are consumed in call order; an empty queue (the common case,
+            // for tests that never configure one) defaults to success.
+            let mut results = self.delete_task_result.lock().unwrap();
+            if results.is_empty() {
+                Ok(())
+            } else {
+                results.remove(0)
+            }
         }
 
         async fn complete_task(&self, _remote_id: &str) -> Result<(), BackendError> {
@@ -668,6 +632,28 @@ mod tests {
         due_datetime: Option<&str>,
         reported: BackendTask,
     ) -> (PathBuf, Arc<Mutex<LocalStorage>>, SyncService, Uuid) {
+        let (db_path, storage, service, task_uuid, _deleted_remote_ids, _delete_task_result) =
+            test_service_with_tracked_deletes(label, due_date, due_datetime, reported).await;
+        (db_path, storage, service, task_uuid)
+    }
+
+    /// Same cached task as `test_service`, plus the `FakeBackend` handles needed to drive and
+    /// observe `delete_task`: `deleted_remote_ids` records every call in order, and pushing
+    /// results onto `delete_task_result` queues what the next calls answer with (unqueued
+    /// calls default to success).
+    async fn test_service_with_tracked_deletes(
+        label: &str,
+        due_date: Option<&str>,
+        due_datetime: Option<&str>,
+        reported: BackendTask,
+    ) -> (
+        PathBuf,
+        Arc<Mutex<LocalStorage>>,
+        SyncService,
+        Uuid,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        Arc<std::sync::Mutex<Vec<Result<(), BackendError>>>>,
+    ) {
         let db_path = std::env::temp_dir().join(format!("terminalist-{label}-{}.db", Uuid::new_v4()));
         let storage = LocalStorage::new_at(db_path.clone()).await.unwrap();
 
@@ -724,11 +710,20 @@ mod tests {
         .unwrap();
 
         let storage = Arc::new(Mutex::new(storage));
+        let fake_backend = FakeBackend::new(reported);
+        let deleted_remote_ids = fake_backend.deleted_remote_ids.clone();
+        let delete_task_result = fake_backend.delete_task_result.clone();
         let service =
-            SyncService::new_for_test_with_backend(storage.clone(), backend_uuid, Box::new(FakeBackend { reported }))
-                .await;
+            SyncService::new_for_test_with_backend(storage.clone(), backend_uuid, Box::new(fake_backend)).await;
 
-        (db_path, storage, service, task_uuid)
+        (
+            db_path,
+            storage,
+            service,
+            task_uuid,
+            deleted_remote_ids,
+            delete_task_result,
+        )
     }
 
     async fn teardown(db_path: PathBuf, storage: Arc<Mutex<LocalStorage>>) {
@@ -849,5 +844,111 @@ mod tests {
         teardown(db_path, storage).await;
 
         assert_eq!(stored.description.as_deref(), Some(""));
+    }
+
+    /// `delete_task` is local-only: the backend hears about it only on the next sync, via
+    /// `push_pending_deletions`.
+    #[tokio::test]
+    async fn delete_task_does_not_call_the_backend() {
+        let (db_path, storage, service, task_uuid, deleted_remote_ids, _delete_task_result) =
+            test_service_with_tracked_deletes("delete-local-only", None, None, reported_task(None, None)).await;
+
+        service.delete_task(&task_uuid).await.unwrap();
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("a soft-deleted task stays cached");
+        teardown(db_path, storage).await;
+
+        assert!(stored.is_deleted, "delete_task must mark the row, not skip it");
+        assert!(
+            deleted_remote_ids.lock().unwrap().is_empty(),
+            "delete_task must not reach the backend"
+        );
+    }
+
+    /// Restoring a deleted task is a local flag flip: the backend was never told about the
+    /// deletion, so there is nothing to recreate. `order_index` proves the row was updated in
+    /// place rather than replaced, which is what keeps it from jumping in the list.
+    #[tokio::test]
+    async fn restore_task_clears_the_flag_without_touching_the_backend() {
+        let (db_path, storage, service, task_uuid) =
+            test_service("restore-local-only", None, None, reported_task(None, None)).await;
+
+        service.delete_task(&task_uuid).await.unwrap();
+        service.restore_task(&task_uuid).await.unwrap();
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("task is still cached");
+        teardown(db_path, storage).await;
+
+        assert!(!stored.is_deleted, "restore must clear the deleted flag");
+        assert_eq!(stored.order_index, 0, "the row must be updated, not replaced");
+    }
+
+    /// A task soft-deleted locally gets pushed to the backend on the next sync.
+    #[tokio::test]
+    async fn push_pending_deletions_sends_soft_deleted_tasks_to_the_backend() {
+        let (db_path, storage, service, task_uuid, deleted_remote_ids, _delete_task_result) =
+            test_service_with_tracked_deletes("push-pending", None, None, reported_task(None, None)).await;
+
+        service.delete_task(&task_uuid).await.unwrap();
+        service.push_pending_deletions().await.unwrap();
+
+        teardown(db_path, storage).await;
+
+        assert_eq!(*deleted_remote_ids.lock().unwrap(), vec!["t1".to_string()]);
+    }
+
+    /// A task the backend already forgot about is not an error: the deletion already
+    /// happened, one way or another.
+    #[tokio::test]
+    async fn push_pending_deletions_treats_not_found_as_success() {
+        let (db_path, storage, service, task_uuid, _deleted_remote_ids, delete_task_result) =
+            test_service_with_tracked_deletes("push-pending-not-found", None, None, reported_task(None, None)).await;
+        delete_task_result
+            .lock()
+            .unwrap()
+            .push(Err(BackendError::NotFound("gone".to_string())));
+
+        service.delete_task(&task_uuid).await.unwrap();
+        service.push_pending_deletions().await.unwrap();
+
+        teardown(db_path, storage).await;
+    }
+
+    /// A backend failure other than "not found" must leave the flag set rather than let the
+    /// deletion be silently dropped: the next sync's fetch would otherwise revive the row
+    /// (`store_tasks_batch` resets `is_deleted` on every task it touches) before anyone told
+    /// the backend about it.
+    #[tokio::test]
+    async fn push_pending_deletions_keeps_the_flag_when_the_backend_rejects_it() {
+        let (db_path, storage, service, task_uuid, _deleted_remote_ids, delete_task_result) =
+            test_service_with_tracked_deletes("push-pending-error", None, None, reported_task(None, None)).await;
+        delete_task_result
+            .lock()
+            .unwrap()
+            .push(Err(BackendError::Network("offline".to_string())));
+
+        service.delete_task(&task_uuid).await.unwrap();
+        let result = service.push_pending_deletions().await;
+
+        let stored = TaskRepository::get_by_id(&storage.lock().await.conn, &task_uuid)
+            .await
+            .unwrap()
+            .expect("task is still cached");
+        teardown(db_path, storage).await;
+
+        assert!(
+            result.is_err(),
+            "a backend error other than NotFound must fail the push"
+        );
+        assert!(
+            stored.is_deleted,
+            "the flag must survive a failed push, ready for the next retry"
+        );
     }
 }
