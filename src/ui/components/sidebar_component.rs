@@ -800,16 +800,25 @@ impl Component for SidebarComponent {
             // labels have nothing else to create, and label creation has no
             // key entry of its own outside a header.
             KeyCode::Char('a' | 'A') => {
-                if let Some(SidebarItemType::Group { kind, .. }) =
-                    self.list_state.selected().and_then(|index| self.items.get(index))
-                {
+                let cursor_item = self.list_state.selected().and_then(|index| self.items.get(index));
+                if let Some(SidebarItemType::Group { kind, .. }) = cursor_item {
                     return match kind {
-                        GroupKind::Projects => Action::ShowDialog(DialogType::ProjectCreation),
+                        GroupKind::Projects => Action::ShowDialog(DialogType::ProjectCreation {
+                            default_parent_uuid: None,
+                        }),
                         GroupKind::Labels => Action::ShowDialog(DialogType::LabelCreation),
                     };
                 }
+                // A project row under the cursor is preselected as the new project's
+                // parent. The inbox never takes subprojects on Todoist, so it's excluded
+                // here; a deleted project is filtered later, against the dialog's own
+                // candidate list.
+                let default_parent_uuid = match cursor_item {
+                    Some(SidebarItemType::Project { project, .. }) if !project.is_inbox_project => Some(project.uuid),
+                    _ => None,
+                };
                 info!("Sidebar key: 'a' - opening project creation dialog");
-                Action::ShowDialog(DialogType::ProjectCreation)
+                Action::ShowDialog(DialogType::ProjectCreation { default_parent_uuid })
             }
             KeyCode::Char('e' | 'E') => match self.selected() {
                 Selected::Project(project) => {
@@ -984,6 +993,13 @@ mod tests {
         }
     }
 
+    fn inbox_project_model() -> project::Model {
+        project::Model {
+            is_inbox_project: true,
+            ..project_model("Inbox")
+        }
+    }
+
     fn label_model(name: &str) -> label::Model {
         label::Model {
             uuid: Uuid::new_v4(),
@@ -1072,7 +1088,7 @@ mod tests {
         // A/E/D manage the sidebar selection without needing focus first.
         assert!(matches!(
             press(&mut sidebar, KeyCode::Char('A')),
-            Action::ShowDialog(DialogType::ProjectCreation)
+            Action::ShowDialog(DialogType::ProjectCreation { .. })
         ));
         sidebar.selection = SidebarSelection::Project(alpha.uuid);
         assert!(matches!(
@@ -1365,11 +1381,82 @@ mod tests {
             assert!(
                 matches!(
                     press(&mut sidebar, KeyCode::Char('a')),
-                    Action::ShowDialog(DialogType::ProjectCreation)
+                    Action::ShowDialog(DialogType::ProjectCreation { .. })
                 ),
                 "'a' must open project creation from {selection:?}"
             );
         }
+    }
+
+    /// 'a' on a project row preselects that project as the new project's parent.
+    #[test]
+    fn a_on_a_project_preselects_it_as_the_default_parent() {
+        let alpha = project_model("Alpha");
+        let mut sidebar = sidebar_with(vec![alpha.clone()], Vec::new());
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+
+        // Cursor on Alpha: 3 views + Labels header + Projects header = index 5.
+        sidebar.list_state.select(Some(5));
+        assert!(matches!(
+            press(&mut sidebar, KeyCode::Char('a')),
+            Action::ShowDialog(DialogType::ProjectCreation { default_parent_uuid })
+                if default_parent_uuid == Some(alpha.uuid)
+        ));
+    }
+
+    /// 'a' on a nested project preselects that subproject, not its ancestor.
+    #[test]
+    fn a_on_a_nested_project_preselects_the_nested_project() {
+        let parent = project_model("Parent");
+        let mut child = project_model("Child");
+        child.parent_uuid = Some(parent.uuid);
+        let mut sidebar = sidebar_with(vec![parent, child.clone()], Vec::new());
+        sidebar.projects_expanded = true;
+        sidebar.build_item_list();
+
+        // 3 views + Labels header + Projects header + Parent = index 6 is Child.
+        sidebar.list_state.select(Some(6));
+        assert!(matches!(
+            press(&mut sidebar, KeyCode::Char('a')),
+            Action::ShowDialog(DialogType::ProjectCreation { default_parent_uuid })
+                if default_parent_uuid == Some(child.uuid)
+        ));
+    }
+
+    /// 'a' on the inbox, a view, or a group header opens project creation with no
+    /// preselected parent: the inbox never takes subprojects on Todoist, and the rest
+    /// name no project at all.
+    #[test]
+    fn a_elsewhere_opens_project_creation_with_no_default_parent() {
+        let inbox = inbox_project_model();
+        let mut sidebar = sidebar_with(vec![inbox], Vec::new());
+
+        // Cursor starts on the inbox (index 0).
+        assert!(matches!(
+            press(&mut sidebar, KeyCode::Char('a')),
+            Action::ShowDialog(DialogType::ProjectCreation {
+                default_parent_uuid: None
+            })
+        ));
+
+        // Cursor on Today (index 1, a view).
+        sidebar.list_state.select(Some(1));
+        assert!(matches!(
+            press(&mut sidebar, KeyCode::Char('a')),
+            Action::ShowDialog(DialogType::ProjectCreation {
+                default_parent_uuid: None
+            })
+        ));
+
+        // Cursor on the Projects header.
+        sidebar.list_state.select(Some(5));
+        assert!(matches!(
+            press(&mut sidebar, KeyCode::Char('a')),
+            Action::ShowDialog(DialogType::ProjectCreation {
+                default_parent_uuid: None
+            })
+        ));
     }
 
     #[test]

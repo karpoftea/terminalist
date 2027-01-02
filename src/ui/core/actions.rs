@@ -149,7 +149,12 @@ pub enum DialogType {
         description: Option<String>,
         project_uuid: Uuid,
     },
-    ProjectCreation,
+    ProjectCreation {
+        /// The project under the sidebar cursor when the dialog was opened, preselected as
+        /// the parent. `None` when the cursor sat on the inbox, a view, a label or a group
+        /// header — the dialog falls back to "None (Root Project)".
+        default_parent_uuid: Option<Uuid>,
+    },
     ProjectEdit {
         project_uuid: Uuid,
         name: String,

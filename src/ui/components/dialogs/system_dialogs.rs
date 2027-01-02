@@ -239,7 +239,9 @@ MANAGEMENT
 ----------
 Management keys act on the focused panel:
 a           Create a task (task list); on the sidebar, create a project,
-            or on a Labels/Projects group header what it holds
+            or on a Labels/Projects group header what it holds. The
+            project under the sidebar cursor is preselected as the new
+            project's parent.
 s           Create a subtask under the selected task; it inherits the
             parent's project and the parent auto-expands to show it
 e           Edit the selected task, or the project/label under the

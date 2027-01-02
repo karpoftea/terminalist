@@ -170,23 +170,63 @@ fn test_project_creation_arrows_cycle_the_parent_selector() {
     let beta = project_model(Uuid::new_v4(), "Beta", false);
     let mut dialog = DialogComponent::new();
     dialog.update_data_with_tasks(vec![alpha.clone(), beta.clone()], Vec::new(), Vec::new());
-    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation {
+        default_parent_uuid: None,
+    }));
 
-    assert_eq!(dialog.selected_parent_project_index, None);
+    assert_eq!(dialog.selected_parent_project_uuid, None);
 
     press(&mut dialog, KeyCode::Tab);
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.selected_parent_project_index, Some(0));
+    assert_eq!(dialog.selected_parent_project_uuid, Some(alpha.uuid));
 
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.selected_parent_project_index, Some(1));
+    assert_eq!(dialog.selected_parent_project_uuid, Some(beta.uuid));
 
     // Past the last project it wraps to the "none" slot, then back to the first.
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.selected_parent_project_index, None);
+    assert_eq!(dialog.selected_parent_project_uuid, None);
 
     press(&mut dialog, KeyCode::Left);
-    assert_eq!(dialog.selected_parent_project_index, Some(1));
+    assert_eq!(dialog.selected_parent_project_uuid, Some(beta.uuid));
+}
+
+/// A project under the sidebar cursor when the dialog was opened is preselected as the
+/// parent; ←/→ then step from that selection, not from "none".
+#[test]
+fn test_project_creation_preselects_the_default_parent() {
+    let alpha = project_model(Uuid::new_v4(), "Alpha", false);
+    let beta = project_model(Uuid::new_v4(), "Beta", false);
+    let mut dialog = DialogComponent::new();
+    dialog.update_data_with_tasks(vec![alpha.clone(), beta.clone()], Vec::new(), Vec::new());
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation {
+        default_parent_uuid: Some(alpha.uuid),
+    }));
+
+    assert_eq!(dialog.selected_parent_project_uuid, Some(alpha.uuid));
+
+    // Submitting without touching the selector creates under the preselected parent.
+    for ch in "New".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
+    match press(&mut dialog, KeyCode::Enter) {
+        Action::CreateProject { parent_uuid, .. } => assert_eq!(parent_uuid, Some(alpha.uuid)),
+        other => panic!("expected CreateProject, got {other:?}"),
+    }
+}
+
+/// A default parent that no longer exists among the candidates (deleted since the
+/// sidebar cursor was read) falls back to "None (Root Project)" instead of panicking or
+/// silently keeping a dangling uuid.
+#[test]
+fn test_project_creation_falls_back_when_the_default_parent_is_not_a_candidate() {
+    let unknown_uuid = Uuid::new_v4();
+    let mut dialog = DialogComponent::new();
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation {
+        default_parent_uuid: Some(unknown_uuid),
+    }));
+
+    assert_eq!(dialog.selected_parent_project_uuid, None);
 }
 
 /// The project selector only shows its ←/→ chevrons while it has focus; the text field
@@ -451,7 +491,9 @@ fn test_project_creation_arrows_cycle_through_nested_parent_candidates() {
 
     let mut dialog = DialogComponent::new();
     dialog.update_data_with_tasks(projects, Vec::new(), Vec::new());
-    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation {
+        default_parent_uuid: None,
+    }));
 
     for code in [KeyCode::Char('n'), KeyCode::Char('e'), KeyCode::Char('w')] {
         press(&mut dialog, code);
@@ -641,7 +683,9 @@ fn test_mouse_click_on_project_creation_parent_selector_steps_it() {
     let alpha = project_model(Uuid::new_v4(), "Alpha", false);
     let mut dialog = DialogComponent::new();
     dialog.update_data_with_tasks(vec![alpha.clone()], Vec::new(), Vec::new());
-    dialog.update(Action::ShowDialog(DialogType::ProjectCreation));
+    dialog.update(Action::ShowDialog(DialogType::ProjectCreation {
+        default_parent_uuid: None,
+    }));
     press(&mut dialog, KeyCode::Tab);
 
     render(&mut dialog);
@@ -651,7 +695,7 @@ fn test_mouse_click_on_project_creation_parent_selector_steps_it() {
         .expect("parent selector is focused, so its chevrons must be recorded");
     click(&mut dialog, right, row);
 
-    assert_eq!(dialog.selected_parent_project_index, Some(0));
+    assert_eq!(dialog.selected_parent_project_uuid, Some(alpha.uuid));
 }
 
 /// The subtask dialog's Parent field is read-only and never focused, so it has no

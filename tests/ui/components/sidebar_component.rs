@@ -273,7 +273,10 @@ fn capital_a_on_group_headers_creates_project_or_label() {
 
     let on_projects_header = sidebar.handle_key_events(plain(KeyCode::Char('A')));
     assert!(
-        matches!(on_projects_header, Action::ShowDialog(DialogType::ProjectCreation)),
+        matches!(
+            on_projects_header,
+            Action::ShowDialog(DialogType::ProjectCreation { .. })
+        ),
         "expected the project creation dialog, got {on_projects_header:?}"
     );
 }
@@ -317,19 +320,28 @@ fn capital_a_elsewhere_creates_a_project() {
     let mut sidebar = SidebarComponent::new();
     sidebar.update_data(vec![inbox_project_model(), alpha.clone()], vec![label_model("urgent")]);
 
-    // The cursor starts on the selection (Today).
+    // The cursor starts on the selection (Today): no project under it, so no default parent.
     let on_today = sidebar.handle_key_events(plain(KeyCode::Char('A')));
     assert!(
-        matches!(on_today, Action::ShowDialog(DialogType::ProjectCreation)),
+        matches!(
+            on_today,
+            Action::ShowDialog(DialogType::ProjectCreation {
+                default_parent_uuid: None
+            })
+        ),
         "expected project creation off the group headers, got {on_today:?}"
     );
 
     // Navigate to a project: the group reveals and the cursor anchors on a
-    // regular project row.
+    // regular project row, preselected as the default parent.
     sidebar.update(Action::NavigateToSidebar(SidebarSelection::Project(alpha.uuid)));
     let on_project = sidebar.handle_key_events(plain(KeyCode::Char('A')));
     assert!(
-        matches!(on_project, Action::ShowDialog(DialogType::ProjectCreation)),
+        matches!(
+            on_project,
+            Action::ShowDialog(DialogType::ProjectCreation { default_parent_uuid })
+                if default_parent_uuid == Some(alpha.uuid)
+        ),
         "expected project creation on a project row, got {on_project:?}"
     );
 }

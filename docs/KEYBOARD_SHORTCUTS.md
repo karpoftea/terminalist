@@ -45,7 +45,7 @@ Act with the task list focused:
 
 Act with the sidebar focused:
 
-- **`a`** On the Projects (or Labels) group header: create a new project (or label); anywhere else, create a new project
+- **`a`** On the Projects (or Labels) group header: create a new project (or label); anywhere else, create a new project. The project under the sidebar cursor, if any, is preselected as the new project's Parent Project.
 - **`e`** Edit the project or label under the sidebar cursor
 - **`d`** Delete the project or label under the sidebar cursor (with confirmation). A deleted project or label is restored instead.
 

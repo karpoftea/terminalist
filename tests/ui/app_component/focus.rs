@@ -183,7 +183,7 @@ async fn legacy_uppercase_sidebar_keys_do_not_move_focus() {
 
     // Uppercase A opens project creation without stealing focus.
     app.handle_event(key(KeyCode::Char('A'))).await.unwrap();
-    assert!(matches!(app.open_dialog(), Some(DialogType::ProjectCreation)));
+    assert!(matches!(app.open_dialog(), Some(DialogType::ProjectCreation { .. })));
     assert_eq!(app.focus(), Focus::TaskList);
 
     cleanup(app, storage, db_path).await;
@@ -206,7 +206,7 @@ async fn a_routes_by_focus() {
     app.handle_event(tab()).await.unwrap();
     app.handle_event(key(KeyCode::Char('a'))).await.unwrap();
     assert!(
-        matches!(app.open_dialog(), Some(DialogType::ProjectCreation)),
+        matches!(app.open_dialog(), Some(DialogType::ProjectCreation { .. })),
         "'a' with the sidebar focused should open project creation"
     );
 
